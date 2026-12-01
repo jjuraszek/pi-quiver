@@ -3,7 +3,7 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
-## Unreleased
+## v6.18.1 - 2026-12-01
 
 - `slack_thread` shows cached authors as `@Display Name` in compact thread lines. Uncached authors keep their user IDs. (#49)
 
