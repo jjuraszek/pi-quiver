@@ -746,7 +746,9 @@ function threadFilesSuffix(files: unknown): string {
 }
 
 function renderThreadLine(message: Record<string, unknown>, userNames?: UserNames): string {
-	const author = typeof message.user === "string" ? compactUserMention(message.user, userNames, message.user) : String(message.username ?? "unknown");
+	const author = typeof message.user === "string"
+		? compactUserMention(message.user, userNames, message.user).replace(/[\s\p{Cc}]+/gu, " ")
+		: String(message.username ?? "unknown");
 	const ts = String(message.ts ?? "");
 	const flattened = Array.isArray(message.blocks) ? renderBlocks(message.blocks, userNames) : "";
 	const body = flattened || compactMessageText(message, userNames);
