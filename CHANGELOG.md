@@ -3,6 +3,10 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
+## Unreleased
+
+- `slack_thread` shows cached authors as `@Display Name` in compact thread lines. Uncached authors keep their user IDs. (#49)
+
 ## v6.18.0 - 2026-11-26
 
 - `slack_thread` lists attachment names and file IDs on their message lines. `slack_download` saves one file by ID or Slack file link to a fresh temp folder or a directory you choose. (#47)

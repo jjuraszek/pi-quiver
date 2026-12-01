@@ -1141,6 +1141,27 @@ test("compact search and thread text preserve literal mentions when mrkdwn is fa
 	assert.equal(thread.output, `bob | 1.1 | ${literal}`);
 });
 
+test("readThread: compact authors use cached names, raw IDs on misses, and bot usernames", async () => {
+	const messages = [
+		{ user: "U1", ts: "1.1", text: "hello" },
+		{ user: "U2", ts: "1.2", text: "hi" },
+		{ username: "Reminder", ts: "1.3", text: "ping" },
+		{ user: "U3", ts: "1.4", text: "hello" },
+	];
+	const userNames = new Map([["U1", "Alice A"], ["U3", "Alice\n\t\u0007Ops"]]);
+	const deps = { token: "t", apiCall: async () => ({ messages }), userNames };
+	const args = { channel: "C1", ts: "1.1" };
+	const raw = JSON.stringify(messages, null, 2);
+	const compact = await readThread(args, deps);
+	assert.deepEqual(compact.output.split("\n"), [
+		"@Alice A | 1.1 | hello",
+		"U2 | 1.2 | hi",
+		"Reminder | 1.3 | ping",
+		"@Alice Ops | 1.4 | hello",
+	]);
+	assert.equal((await readThread({ ...args, raw: true }, deps)).output, raw);
+});
+
 test("readThread: compact lines render cached mentions from text and rich_text blocks; raw output keeps the tokens", async () => {
 	const messages = [
 		{ user: "U2", ts: "1.1", text: MENTION_TEXT },

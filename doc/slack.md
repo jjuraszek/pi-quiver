@@ -404,7 +404,11 @@ returned by `slack_post { as: "bot" }` is not readable there
 | `slack_upload` | `as` | `channel`, `path`, optional `filename`/`title`/`thread_ts`/`initial_comment` | `files.getUploadURLExternal` -> upload -> `files.completeUploadExternal` |
 | `slack_cache_refresh` | user if configured, else bot | none | codemode scripts only via `tools.slack_cache_refresh({})`; full cache regeneration; reports `channels: N, users: N` plus `\| emails: N/N` (omitted when there are zero users; a `0/N` count adds a `(users:read.email scope may be missing)` hint) |
 
-By default, `slack_thread` renders one line per message. When a message has
+By default, `slack_thread` renders one line per message. The author is
+`@Display Name` on a user-cache hit or the original user ID on a miss.
+Messages without a user ID show the supplied username or `unknown`.
+
+When a message has
 Block Kit blocks, it renders `header` text, `section` text and fields, and
 `context` text elements without unescaping or entity decoding. For `rich_text`
 blocks it renders the named inline elements. Embedded newlines collapse to
