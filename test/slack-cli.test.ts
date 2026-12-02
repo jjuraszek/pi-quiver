@@ -11,6 +11,8 @@ import { SlackError, makeApiCall, userConfigEnvPath, type ApiCall, type ApiOpts 
 
 test("Slack parser accepts commands and offline variants", () => {
 	for (const args of [
+		...["#name", "c1", "C"].map(channel => ["post", "--channel", channel, "--text", "hi"]),
+		["dm", "--user", "@name", "--text", "hi"],
 		["post", "--channel", "C123456", "--text", "hello"],
 		["post", "--channel", "G1", "--text", "hello", "--as", "user"],
 		["reply", "--channel", "D1", "--thread-ts", "100.1", "--text-file", "body"],
@@ -34,16 +36,12 @@ test("Slack parser accepts commands and offline variants", () => {
 
 test("Slack parser rejects malformed and out-of-scope inputs", () => {
 	for (const args of [[], ["search"], ["post"], ["post", "--channel"],
-		["post", "--channel", "#name", "--text", "hi"],
 		["post", "--channel", "C1", "--text", "hi", "--text-file", "x"],
 		["post", "--channel", "C1", "--text", "hi", "--detail", "a", "--detail-file", "b"],
 		["post", "--channel", "C1", "--text", "hi", "--as", "other"],
 		["post", "--channel", "C1", "--text", "hi", "extra"],
 		["post", "--channel", "C1", "--text", "hi", "--wat"],
-		["post", "--channel", "c1", "--text", "hi"],
-		["post", "--channel", "C", "--text", "hi"],
 		["reply", "--channel", "C1", "--text", "hi"],
-		["dm", "--user", "@name", "--text", "hi"],
 		["dm", "--user", "U1", "--text", "hi", "--text-file", "x"],
 		["canvas", "--id", "F1", "--markdown-file", "x", "--text", "hi"],
 		["canvas", "--id", "F1", "--markdown-file", "x", "--no-unfurl"],
@@ -89,6 +87,54 @@ function fixture(t?: { after: (fn: () => void) => void }) {
 const post = ["post", "--channel", "C123456", "--text", "hello"];
 const sent = { method: "chat.postMessage", result: { ts: "100.1" } };
 const link = { method: "chat.getPermalink", result: { permalink: "https://example.test/p/1001" } };
+
+const auth = { method: "auth.test", result: { team_id: "T1" } };
+const openDm = { method: "conversations.open", result: { channel: { id: "D1" } } };
+
+test("name lookup saves live hits and reuses them without a second channel scan", async (t) => {
+	for (const envOnly of [false, true]) {
+		const f = fixture(t);
+		const token = f.env.SLACK_BOT_TOKEN = `channel-reader-${envOnly}`;
+		f.env.LOCALAPPDATA = join(f.cwd, "local"); f.env.XDG_CACHE_HOME = join(f.cwd, "cache");
+		const args = ["post", "--channel", "#general", "--text", "hello", "--as", "bot", ...(envOnly ? ["--token-from-env"] : [])];
+		for (const cached of [false, true]) {
+			const r = await f.run(args, [...(cached ? [] : [auth, { method: "conversations.list", result: { channels: [{ name: "general", id: "C2" }] } }]), sent, link]);
+			assert.equal(r.code, 0, r.stderr);
+			assert.equal(r.calls.at(-2)?.params.channel, "C2");
+			assert.ok(r.calls.every(c => c.token === token));
+		}
+		const dir = process.platform === "win32" ? f.env.LOCALAPPDATA : process.platform === "darwin" ? join(f.env.HOME!, "Library", "Caches") : f.env.XDG_CACHE_HOME;
+		assert.deepEqual(JSON.parse(readFileSync(join(dir, "pi-quiver", "slack-T1.json"), "utf8")).channels, { general: "C2" });
+	}
+});
+
+test("name lookup opens person targets and stops on a missing, ambiguous or failed lookup", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.env.SLACK_USER_TOKEN = "target-reader";
+	const members = ["alice", "bob"].map((name, i) => ({ name, id: `U00000${i}`, profile: { display_name: "pair" } }));
+	const users = { method: "users.list", result: { members } };
+	for (const [args, script] of [
+		[["dm", "--user", "@alice"], [auth, users]],
+		[["post", "--channel", "@alice"], []],
+		[["post", "--channel", "U000000"], []],
+	] as const) {
+		const r = await f.run([...args, "--text", "hi"], [...script, openDm, sent, link]);
+		assert.equal(r.code, 0, r.stderr);
+		assert.deepEqual(r.calls.at(-3)?.params, { users: "U000000" });
+		assert.equal(r.calls.at(-2)?.params.channel, "D1");
+	}
+	for (const [target, code, call] of [
+		["#missing", "name_not_found", { method: "conversations.list" }],
+		["@pair", "ambiguous_user", users],
+		["#general", "missing_scope", { method: "conversations.list", error: new SlackError("missing_scope", "denied") }],
+	] as const) {
+		const r = await f.run(["delete", "--channel", target, "--ts", "1"], [call]);
+		assert.equal(r.code, 4, r.stderr);
+		assert.equal(r.stdout, `error=${code}\n`);
+		assert.deepEqual(r.calls.map(c => c.method), [call.method]);
+	}
+});
 
 test("cache-refresh replaces the saved names using the user credential or the bot fallback", async (t) => {
 	for (const source of ["user", "bot", "env-only"]) {
@@ -402,12 +448,27 @@ test("multiline bot detail failures keep only acknowledged parent and structured
 
 test("dry-run covers every command and identity without API or upload", async (t) => {
 	const f = fixture(t); f.file("body", "body");
-	for (const identity of ["user", "bot"]) for (const envOnly of [false, true]) for (const sub of ["post", "reply", "dm", "canvas"]) {
-		const args = sub === "post" ? post : sub === "reply" ? ["reply", "--channel", "C1", "--thread-ts", "100.1", "--text", "body"] : sub === "dm" ? ["dm", "--user", "U1", "--text-file", "body"] : ["canvas", "--id", "F1", "--markdown-file", "body"];
-		const r = await f.run([...args, "--as", identity, "--dry-run", ...(envOnly ? ["--token-from-env"] : [])], [], {
-			apiCall: async () => { assert.fail("dry-run called API"); }, uploadBytes: async () => { assert.fail("dry-run uploaded"); },
-		});
-		assert.equal(r.code, 0, r.stderr); assert.equal(r.stdout, ""); assert.equal(r.stderr, "");
+	const cases = [
+		["post", "--channel", "#general", "--text", "@alice"], ["reply", "--channel", "@alice", "--thread-ts", "1", "--text", "@bob"],
+		["dm", "--user", "@alice", "--text-file", "body"], ["canvas", "--id", "F1", "--markdown-file", "body"],
+		["update", "--channel", "#general", "--ts", "1", "--text", "@alice"], ["delete", "--channel", "@alice", "--ts", "1"],
+		["pin", "--channel", "#general", "--ts", "1"], ["upload", "--channel", "@alice", "--path", "body"],
+		["thread", "--channel", "#general", "--ts", "1"], ["search", "--query", "in:#general"], ["download", "--file", "F1"], ["cache-refresh"],
+	];
+	for (const args of cases) for (const envOnly of [false, true]) {
+		const mutable = cli.SLACK_COMMANDS[args[0] as keyof typeof cli.SLACK_COMMANDS].includes("--as");
+		for (const identity of mutable ? ["user", "bot"] : ["user"]) {
+			const flags = [...(mutable ? ["--as", identity] : []), ...(envOnly ? ["--token-from-env"] : [])];
+			const key = identity === "bot" ? "SLACK_BOT_TOKEN" : "SLACK_USER_TOKEN";
+			for (const present of [true, false]) {
+				const env = { ...f.env, [key]: present ? "dry-credential" : "" };
+				if (args[0] === "cache-refresh") env.SLACK_BOT_TOKEN = "";
+				const r = await f.run([...args, ...flags, "--dry-run"], [], { env });
+				assert.equal(r.code, present ? 0 : 3, r.stderr);
+				assert.equal(r.stdout, ""); assert.equal(r.calls.length, 0);
+				if (present) assert.equal(r.stderr, "");
+			}
+		}
 	}
 });
 

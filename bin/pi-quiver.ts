@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { fetchUrl, type FetchOptions } from "../lib/fetch-core.ts";
 import { DOC_TO_MD_OPTIONS, type DocToMdDetails, type PerCallInput, type Tunables, UsageError, coerceDocToMdSettings, convertDocument, exitOnSignalKillingChildren, inspectDocument, renderHelp, resolveOptions } from "../lib/doc-to-md-core.ts";
 import { publicHandle } from "../lib/doc-to-md-handle.ts";
-import { cachedUserNames, refreshCache, resolveWorkspace } from "../lib/slack-cache.ts";
+import { cachedUserNames, refreshCache, resolveChannel, resolveUser, resolveWorkspace } from "../lib/slack-cache.ts";
 import { pickCacheRefreshIdentity, downloadFile, parseFileRef, defaultDownloadBytes, type DownloadBytes, searchMessages, searchResultText, parsePermalink, readThread, threadResultText, SLACK_TEXT_HARD_LIMIT, MAX_TEXT_LENGTH, assertTextWithinLimit, assertHeadline, defaultApiCall, defaultUploadBytes, discoverRepoRoot, ERROR_HINTS, postMessage, updateMessage, deleteMessage, pinMessage, uploadFile, type MutationResult, resolveCredential, resolveSlackConfig, SlackError, type ApiCall, type UploadBytes } from "../lib/slack-core.ts";
 
 const SLACK_HELP = `pi-quiver slack post --channel <id> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
@@ -135,8 +135,6 @@ function parseSlack(rest: string[]): ParsedArgs {
 	if (sub === "update" && ["text", "text-file", "blocks-file"].every(k => values[k] === undefined)) return { ok: false, error: "missing --text, --text-file or --blocks-file" };
 	for (const key of required) if (values[key] === undefined || (key !== "text" && !values[key])) return { ok: false, error: `missing --${key}` };
 	if ((sub === "reply" || sub === "dm") && values.text === undefined && values["text-file"] === undefined) return { ok: false, error: "missing --text or --text-file" };
-	if (values.permalink === undefined && values.channel !== undefined && !/^[CDG][A-Z0-9]+$/.test(values.channel)) return { ok: false, error: "--channel requires a raw channel ID" };
-	if (values.user !== undefined && !/^U[A-Z0-9]+$/.test(values.user)) return { ok: false, error: "--user requires a raw user ID" };
 	const result: SlackArgs = { ok: true, cmd: "slack", sub, as: values.as === "bot" ? "bot" : "user", ...booleans };
 	for (const [key, value] of Object.entries(values)) {
 		if (key === "count" || key === "page") {
@@ -347,7 +345,10 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			stdout(`canvas=${parsed.id}\n`);
 			return 0;
 		}
-		const workspace = parsed.sub === "cache-refresh" || parsed.sub === "search" || (parsed.sub === "thread" && !parsed.raw) ? await resolveWorkspace({
+		let channel = parsed.permalink === undefined ? parsed.channel : undefined;
+		const lookupChannel = channel !== undefined && !/^[CDG][A-Z0-9]+$/.test(channel);
+		const lookupUser = parsed.user !== undefined && !/^U[A-Z0-9]+$/.test(parsed.user);
+		const workspace = lookupChannel || lookupUser || parsed.sub === "cache-refresh" || parsed.sub === "search" || (parsed.sub === "thread" && !parsed.raw) ? await resolveWorkspace({
 			token, apiCall: trackedApiCall, cfg, repoRoot: repoRoot ?? discoverRepoRoot(deps.cwd),
 			dirs: { platform: process.platform, env: deps.env, home: deps.env.HOME ?? deps.env.USERPROFILE ?? homedir() },
 		}) : undefined;
@@ -356,9 +357,10 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			stdout(`channels=${channels} users=${users} emails=${emails}\n`);
 			return 0;
 		}
-		let channel = parsed.channel;
+		if (lookupChannel) channel = await resolveChannel(channel!, workspace!.cacheCtx);
 		if (parsed.sub === "dm") {
-			const opened = await trackedApiCall("conversations.open", token, { users: parsed.user }, { retry: true });
+			const user = lookupUser ? await resolveUser(parsed.user!, workspace!.cacheCtx) : parsed.user;
+			const opened = await trackedApiCall("conversations.open", token, { users: user }, { retry: true });
 			const id = (opened.channel as { id?: unknown } | undefined)?.id;
 			if (typeof id !== "string" || !id) throw new SlackError("unexpected_response", "conversations.open returned no channel.id");
 			channel = id;
@@ -379,7 +381,7 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			return 0;
 		}
 		if (parsed.sub === "thread" || parsed.sub === "search") {
-			const readDeps = { ...coreDeps, userNames: workspace && cachedUserNames(workspace.filePath, workspace.teamId) };
+			const readDeps = { ...coreDeps, userNames: !parsed.raw && workspace ? cachedUserNames(workspace.filePath, workspace.teamId) : undefined };
 			if (parsed.sub === "search") {
 				const result = await searchMessages({ query: parsed.query!, count: parsed.count, page: parsed.page }, readDeps);
 				stdout(`${searchResultText(result)}\n`);
