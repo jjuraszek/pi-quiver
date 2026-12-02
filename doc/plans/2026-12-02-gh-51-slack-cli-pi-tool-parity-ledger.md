@@ -45,3 +45,4 @@ amended | 1 item(s) | Shared validation of Slack list replies
 amended | 3 item(s) | Bodies that are not a JSON object
 amended | 1 item(s) | Null bodies only keep the old handling
 amended | 1 item(s) | No exit code promised for a null body
+amended | 1 item(s) | Cursor after a throttled thread read
