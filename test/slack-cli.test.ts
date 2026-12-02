@@ -76,7 +76,7 @@ function fixture(t?: { after: (fn: () => void) => void }) {
 	function file(path: string, text: string) { const full = join(cwd, path); mkdirSync(join(full, ".."), { recursive: true }); writeFileSync(full, text); return full; }
 	async function run(args: string[], script: ScriptEntry[], overrides: Partial<Parameters<typeof cli.runSlack>[1]> = {}) {
 		const parsed = parseCliArgs(["slack", ...args]);
-		assert.ok(parsed.ok && parsed.cmd === "slack");
+		assert.ok(parsed.ok && parsed.cmd === "slack", parsed.ok ? "expected a Slack command" : parsed.error);
 		const transport = scriptedApiCall(script);
 		let stdout = "", stderr = "";
 		const code = await cli.runSlack(parsed, { cwd, env, apiCall: transport.apiCall, uploadBytes: async () => {}, stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; }, ...overrides });
@@ -89,6 +89,30 @@ function fixture(t?: { after: (fn: () => void) => void }) {
 const post = ["post", "--channel", "C123456", "--text", "hello"];
 const sent = { method: "chat.postMessage", result: { ts: "100.1" } };
 const link = { method: "chat.getPermalink", result: { permalink: "https://example.test/p/1001" } };
+
+test("update sends only the supplied content and prints the edited message permalink", async (t) => {
+	const f = fixture(t);
+	const text = "replacement\nsecond line";
+	const blocks = [{ type: "divider" }];
+	f.file("body", text);
+	f.file("blocks", JSON.stringify(blocks));
+	const target = { channel: "C123456", ts: "100.1" };
+	for (const { flags, content, identity } of [
+		{ flags: ["--text", text], content: { text }, identity: "user" },
+		{ flags: ["--text-file", "body"], content: { text }, identity: "bot" },
+		{ flags: ["--blocks-file", "blocks"], content: { blocks }, identity: "user" },
+		{ flags: ["--text", text, "--blocks-file", "blocks"], content: { text, blocks }, identity: "bot" },
+		{ flags: ["--text-file", "body", "--blocks-file", "blocks"], content: { text, blocks }, identity: "user" },
+	]) {
+		const r = await f.run(["update", "--channel", target.channel, "--ts", target.ts, "--as", identity, ...flags], [
+			{ method: "chat.update", result: { ok: true, ...target } }, link,
+		]);
+		assert.equal(r.code, 0, r.stderr);
+		assert.equal(r.stdout, "ts=100.1 permalink=https://example.test/p/1001\n");
+		assert.deepEqual(r.calls.map(c => c.params), [{ ...target, ...content }, { channel: target.channel, message_ts: target.ts }]);
+		assert.ok(r.calls.every(c => c.token === `synthetic-${identity}`));
+	}
+});
 
 test("Slack wire dispatch preserves text, blocks, thread coordinates, retries and result order", async (t) => {
 	for (const kind of ["plain", "detail", "detail-file", "blocks", "reply", "dm", "canvas"]) {

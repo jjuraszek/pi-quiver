@@ -3,13 +3,13 @@
 base: e233470147b263cf311b773621ee0d6565b645a7
 verification: env -u PI_CODING_AGENT_DIR npm run test:all
 checks: commands
-iterations: 0
+iterations: 1
 allowance: 10
-returned: none
+returned: seed | home | d056b94638f6171e555aa3372c868624e3e62eec
 
 | row | status | attempts | evidence |
 |---|---|---|---|
-| 1 | open | 0 | |
+| 1 | open | 0 | timeout -k 30 120 node --test test/slack-cli.test.ts; unknown Slack command: update; 24 passed, 1 failed |
 | 2 | open | 0 | |
 | 3 | open | 0 | |
 | 4 | open | 0 | |
@@ -25,3 +25,5 @@ returned: none
 | 14 | open | 0 | |
 
 ## Decisions
+
+row 0 done | seeded 1 rows, closed 0 on baseline | row 1
