@@ -234,7 +234,7 @@ test("resolveChannel: miss scans pages, writes back atomically, preserves concur
 		},
 		{
 			method: "conversations.list",
-			result: { channels: [{ id: "C000002", name: "target" }], response_metadata: { next_cursor: "" } },
+			result: { channels: [{ id: "C000002", name: "__proto__" }], response_metadata: { next_cursor: "" } },
 			sideEffect: () => {
 				// Simulate a concurrent writer inserting an unrelated key between our read and write.
 				const current = JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
@@ -244,31 +244,31 @@ test("resolveChannel: miss scans pages, writes back atomically, preserves concur
 		},
 	]);
 
-	const id = await resolveChannel("#target", { apiCall, token: "tok", filePath });
+	const id = await resolveChannel("#__proto__", { apiCall, token: "tok", filePath });
 	assert.equal(id, "C000002");
+	const written = JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
+	assert.equal(written.channels["__proto__"], id);
+	assert.equal(written.channels.concurrent, "CCONCURRENT");
+	assert.equal(await resolveChannel("#__proto__", { apiCall, token: "tok", filePath }), id);
 	assert.equal(calls.length, 2);
 	assert.equal(calls[0].params.cursor, undefined);
 	assert.equal(calls[1].params.cursor, "cur1");
-
-	const written = JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
-	assert.equal(written.channels.target, "C000002");
-	assert.equal(written.channels.concurrent, "CCONCURRENT");
 	rmSync(dir, { recursive: true, force: true });
 });
 
 // --- 7: exhaustion -> name_not_found ---
 
-test("resolveChannel: exhaustion throws SlackError name_not_found", async () => {
+test("resolveChannel: an inherited name misses the cache and throws name_not_found on exhaustion", async () => {
 	const dir = tmpDir("quiver-slack-exh-");
 	const filePath = join(dir, "cache.json");
-	writeCacheFile(filePath, { team_id: "T1", channels: {}, users: {}, refreshed_at: "x" });
+	writeCacheFile(filePath, { team_id: "T1", channels: { general: "C1" }, users: {}, refreshed_at: "x" });
 
 	const { apiCall } = scriptedApiCall([
 		{ method: "conversations.list", result: { channels: [], response_metadata: { next_cursor: "" } } },
 	]);
 
 	await assert.rejects(
-		() => resolveChannel("#nope", { apiCall, token: "tok", filePath }),
+		() => resolveChannel("#constructor", { apiCall, token: "tok", filePath }),
 		(err: unknown) => err instanceof SlackError && err.code === "name_not_found",
 	);
 	rmSync(dir, { recursive: true, force: true });
@@ -316,15 +316,15 @@ test("resolveChannel: an existing D... id passes through with zero apiCall invoc
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("resolveChannel: unknown @name exhausts users.list -> name_not_found, never calls conversations.open", async () => {
+test("resolveChannel: inherited @name exhausts users.list -> name_not_found, never calls conversations.open", async () => {
 	const dir = tmpDir("quiver-slack-dm-unknown-");
 	const filePath = join(dir, "cache.json");
-	writeCacheFile(filePath, { team_id: "T1", channels: {}, users: {}, refreshed_at: "x" });
+	cacheWithAlice(filePath);
 	const { apiCall, calls } = scriptedApiCall([
 		{ method: "users.list", result: { members: [], response_metadata: { next_cursor: "" } } },
 	]);
 	await assert.rejects(
-		() => resolveChannel("@nope", { apiCall, token: "tok", filePath }),
+		() => resolveChannel("@constructor", { apiCall, token: "tok", filePath }),
 		(err: unknown) => err instanceof SlackError && err.code === "name_not_found",
 	);
 	assert.deepEqual(calls.map((c) => c.method), ["users.list"]);
@@ -584,12 +584,12 @@ test("refreshCache: full paginated replace, returns counts, drops stale keys", a
 		},
 		{
 			method: "conversations.list",
-			result: { channels: [{ id: "C2", name: "random" }], response_metadata: { next_cursor: "" } },
+			result: { channels: [{ id: "C2", name: "__proto__" }], response_metadata: { next_cursor: "" } },
 		},
 		{
 			method: "users.list",
 			result: {
-				members: [{ id: "U1", name: "alice", profile: { display_name: "Alice", real_name: "Alice A" } }],
+				members: [{ id: "U1", name: "__proto__", profile: { display_name: "Alice", real_name: "Alice A" } }],
 				response_metadata: { next_cursor: "" },
 			},
 		},
@@ -600,10 +600,10 @@ test("refreshCache: full paginated replace, returns counts, drops stale keys", a
 	assert.equal(calls.length, 4);
 
 	const written = JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
-	assert.deepEqual(written.channels, { general: "C1", random: "C2" });
+	assert.deepEqual(written.channels, { general: "C1", ["__proto__"]: "C2" });
 	assert.equal((written.channels as Record<string, string>)["stale"], undefined);
 	assert.equal((written.users as Record<string, unknown>)["stale"], undefined);
-	assert.deepEqual(written.users.alice, { id: "U1", display_name: "Alice", real_name: "Alice A" });
+	assert.deepEqual(written.users["__proto__"], { id: "U1", display_name: "Alice", real_name: "Alice A" });
 	assert.equal(written.team_id, "T1");
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -775,14 +775,17 @@ test("mergeAndWrite path: a lazy user write preserves an existing snapshot_at", 
 		{
 			method: "users.list",
 			result: {
-				members: [{ id: "U9", name: "erin", profile: { display_name: "Erin", real_name: "Erin E" } }],
+				members: [{ id: "U9", name: "__proto__" }],
 				response_metadata: { next_cursor: "" },
 			},
 		},
 	]);
-	await resolveUser("@erin", { apiCall, token: "tok-snapshot-keep", filePath });
+	const ctx = { apiCall, token: "tok-snapshot-keep", filePath };
+	assert.equal(await resolveUser("@__proto__", ctx), "U9");
 	const written = JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
+	assert.equal(written.users["__proto__"].id, "U9");
 	assert.equal(written.snapshot_at, before);
+	assert.equal(await resolveUser("@__proto__", ctx), "U9");
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -1099,11 +1102,13 @@ test("resolveMentions: a repeated unknown mention within one field yields exactl
 	const dir = tmpDir("quiver-slack-mention-dedup-");
 	const filePath = join(dir, "cache.json");
 	cacheWithAlice(filePath);
-	const { apiCall } = scriptedApiCall([
+	const { apiCall, calls } = scriptedApiCall([
 		{ method: "users.list", result: { members: [], response_metadata: { next_cursor: "" } } },
 	]);
-	const out = await resolveMentions([{ field: "text", value: "cc @bob @bob" }], { apiCall, token: "tok-m12", filePath });
-	assert.deepEqual(out.unresolved, [{ field: "text", name: "@bob" }]);
+	const value = "cc @constructor @constructor";
+	const out = await resolveMentions([{ field: "text", value }], { apiCall, token: "tok-m12", filePath });
+	assert.deepEqual(out, { values: [value], unresolved: [{ field: "text", name: "@constructor" }] });
+	assert.deepEqual(calls.map((c) => c.method), ["users.list"]);
 	rmSync(dir, { recursive: true, force: true });
 });
 

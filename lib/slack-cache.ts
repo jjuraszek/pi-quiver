@@ -119,6 +119,9 @@ function atomicWrite(filePath: string, data: SlackCacheFile): void {
 
 function mergeAndWrite(filePath: string, teamId: string, patch: (base: SlackCacheFile) => void): void {
 	const base = existsSync(filePath) ? (readCacheFile(filePath) ?? emptyCache(teamId)) : emptyCache(teamId);
+	// JSON.parse restores ordinary objects; writes must treat __proto__ as a name.
+	Object.setPrototypeOf(base.channels, null);
+	Object.setPrototypeOf(base.users, null);
 	patch(base);
 	base.refreshed_at = new Date().toISOString();
 	atomicWrite(filePath, base);
@@ -157,8 +160,7 @@ export async function resolveChannel(input: string, ctx: CacheCtx): Promise<stri
 	const name = stripPrefix(input);
 
 	const cached = readCacheFile(ctx.filePath);
-	const hit = cached?.channels[name];
-	if (hit !== undefined) return hit;
+	if (cached && Object.hasOwn(cached.channels, name)) return cached.channels[name];
 
 	let cursor = "";
 	for (let page = 1; ; page++) {
@@ -214,8 +216,7 @@ export async function resolveUser(input: string, ctx: CacheCtx): Promise<string>
 
 	const cached = readCacheFile(ctx.filePath);
 	if (cached) {
-		const byUsername = cached.users[name];
-		if (byUsername) return byUsername.id;
+		if (Object.hasOwn(cached.users, name)) return cached.users[name].id;
 
 		// Same gate as resolveMentions' aliasTrusted: an alias match is conclusive only against a
 		// complete workspace snapshot; a partial cache may hold a different person with that alias.
@@ -396,9 +397,8 @@ export async function resolveMentions(
 
 	if (cached) {
 		for (const name of wanted) {
-			const byUsername = cached.users[name];
-			if (byUsername) {
-				resolved.set(name, byUsername.id);
+			if (Object.hasOwn(cached.users, name)) {
+				resolved.set(name, cached.users[name].id);
 				continue;
 			}
 			if (!aliasTrusted) continue;
@@ -519,8 +519,8 @@ export async function resolveMentions(
  */
 export async function refreshCache(ctx: CacheCtx): Promise<{ channels: number; users: number; emails: number }> {
 	const teamId = await teamIdFor(ctx.token, ctx.apiCall, ctx.signal);
-	const channels: Record<string, string> = {};
-	const users: Record<string, UserEntry> = {};
+	const channels: Record<string, string> = Object.create(null);
+	const users: Record<string, UserEntry> = Object.create(null);
 
 	let cursor = "";
 	for (let page = 1; ; page++) {
