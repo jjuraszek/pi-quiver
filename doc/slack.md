@@ -149,7 +149,7 @@ Except for `search` and `thread`, success prints one line of `key=value` fields.
 | Download | `file=F123456 size=12 path=/tmp/slack/report notes.txt` |
 | Cache refresh | `channels=4 users=9 emails=8` |
 
-`search` prints compact matches, ending with `total: <n> | page: <p> of <pages>`. `thread` prints one line per message, then `complete: true` or `complete: false` with a `next_cursor:` for a capped read. Resume with `--cursor`. If Slack throttles the first request, the read reports `complete: false` and echoes any supplied `--cursor` as `next_cursor:`. Retry with that cursor, or without `--cursor` if you did not supply one. `--raw` prints a JSON array instead; completion, cursor and throttle caveats go to stderr. Search and thread bodies over 32 KB or 1000 lines spill to a temp file; stdout shows its path and a preview.
+`search` prints compact matches, ending with `total: <n> | page: <p> of <pages>`. `thread` prints one line per message, then `complete: true` or `complete: false` for a capped read, with a `next_cursor:` if Slack returned a cursor to resume from. Resume from a reported cursor with `--cursor`. If Slack throttles the first request, the read reports `complete: false` and echoes any supplied `--cursor` as `next_cursor:`. Retry with that cursor, or without `--cursor` if you did not supply one. `--raw` prints a JSON array instead; completion, cursor and throttle caveats go to stderr. Search and thread bodies over 32 KB or 1000 lines spill to a temp file; stdout shows its path and a preview.
 
 On upload fallback, `detail_ts` is the `Detail attached.` intro reply's
 timestamp, not an uploaded file ID. For an uploaded reply, `ts` is the
@@ -438,7 +438,7 @@ returned by `slack_post { as: "bot" }` is not readable there
 | tool | identity | params (sketch) | behavior |
 |---|---|---|---|
 | `slack_search` | always user | `query`, `count` (<=100), `page` | `search.messages` with Slack's operator grammar (`in:#chan`, `from:@name`); one page per call, size-gated output |
-| `slack_thread` | always user | `channel`+`ts`, or `permalink`, optional `cursor` to resume, optional `raw` | `conversations.replies`, cursor-paginated to completion or a 50-page/5000-message cap (returns `next_cursor` when capped); default Block Kit flattening or raw JSON; size-gated |
+| `slack_thread` | always user | `channel`+`ts`, or `permalink`, optional `cursor` to resume, optional `raw` | `conversations.replies`, cursor-paginated to completion or a 50-page/5000-message cap (returns `next_cursor` when capped if Slack returned one); default Block Kit flattening or raw JSON; size-gated |
 | `slack_download` | always user | `file`, optional `dir` | Saves one Slack-hosted attachment and returns its absolute path; see [Attachment downloads](#attachment-downloads) |
 | `slack_post` | `as` | `channel`, `text`/`blocks`, optional `thread_ts`, optional `thread_body`, optional `unfurl_links`/`unfurl_media` | plain post, existing-thread reply (no headline), or announce (`text` headline + detail `blocks` with `thread_body` fallback) - see below |
 | `slack_update` | `as` | `channel`, `ts`, `text`/`blocks` | `chat.update`; only the original poster's identity can edit |
@@ -704,7 +704,7 @@ threaded reply, in one call. The headline is text-only `text`; original
   offset pagination: `count` up to 100, optional `page`); aggregating
   multiple pages is a caller concern.
 - `slack_thread` paginates by cursor up to 50 pages / 5,000 messages, then
-  returns `complete: false` plus a resumable `next_cursor`.
+  returns `complete: false` plus a resumable `next_cursor` if Slack returned one.
 - **Thread throttle caveat**: since 2025-05-29, `conversations.replies` is
   rate-limited to ~1 request/minute (limit capped at 15) for Slack apps that
   are neither Marketplace-listed nor classified internal. `slack_thread`
