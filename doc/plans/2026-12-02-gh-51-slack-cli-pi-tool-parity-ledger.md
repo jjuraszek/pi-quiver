@@ -46,3 +46,4 @@ amended | 3 item(s) | Bodies that are not a JSON object
 amended | 1 item(s) | Null bodies only keep the old handling
 amended | 1 item(s) | No exit code promised for a null body
 amended | 1 item(s) | Cursor after a throttled thread read
+amended | 1 item(s) | Full disk during a download is a write failure
