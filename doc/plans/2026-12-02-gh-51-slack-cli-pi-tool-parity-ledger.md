@@ -44,3 +44,4 @@ row 14 done | Documented all twelve Slack commands, including name lookup, menti
 amended | 1 item(s) | Shared validation of Slack list replies
 amended | 3 item(s) | Bodies that are not a JSON object
 amended | 1 item(s) | Null bodies only keep the old handling
+amended | 1 item(s) | No exit code promised for a null body
