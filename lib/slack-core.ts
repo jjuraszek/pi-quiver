@@ -247,6 +247,21 @@ export function resolveToken(
 	);
 }
 
+export function pickCacheRefreshIdentity(
+	cfg: SlackConfig,
+	env: Record<string, string | undefined>,
+	repoRoot: string,
+): "user" | "bot" {
+	if (cfg.userTokenCommand) return "user";
+	try {
+		resolveToken("user", cfg, env, repoRoot);
+		return "user";
+	} catch (err) {
+		if (err instanceof SlackError && err.code === "missing_token") return "bot";
+		throw err;
+	}
+}
+
 function runCredentialCommand(command: string[], timeoutMs: number): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const [file, ...args] = command;

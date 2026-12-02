@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseCliArgs } from "../bin/pi-quiver.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as cli from "../bin/pi-quiver.ts";
@@ -79,7 +79,7 @@ function fixture(t?: { after: (fn: () => void) => void }) {
 		assert.ok(parsed.ok && parsed.cmd === "slack", parsed.ok ? "expected a Slack command" : parsed.error);
 		const transport = scriptedApiCall(script);
 		let stdout = "", stderr = "";
-		const code = await cli.runSlack(parsed, { cwd, env, apiCall: transport.apiCall, uploadBytes: async () => {}, stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; }, ...overrides });
+		const code = await cli.runSlack(parsed, { cwd, env, apiCall: transport.apiCall, uploadBytes: async () => {}, downloadBytes: async () => assert.fail("unexpected download"), stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; }, ...overrides });
 		transport.exhausted();
 		for (const token of [env.SLACK_USER_TOKEN, env.SLACK_BOT_TOKEN]) if (token) assert.ok(!stdout.includes(token) && !stderr.includes(token));
 		return { code, stdout, stderr, calls: transport.calls };
@@ -89,6 +89,73 @@ function fixture(t?: { after: (fn: () => void) => void }) {
 const post = ["post", "--channel", "C123456", "--text", "hello"];
 const sent = { method: "chat.postMessage", result: { ts: "100.1" } };
 const link = { method: "chat.getPermalink", result: { permalink: "https://example.test/p/1001" } };
+
+test("cache-refresh replaces the saved names using the user credential or the bot fallback", async (t) => {
+	for (const source of ["user", "bot", "env-only"]) {
+		const f = fixture(t);
+		const envOnly = source === "env-only";
+		f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "snapshot.json" } } }));
+		const saved = f.file("snapshot.json", JSON.stringify({ channels: { stale: "C0" } }));
+		const token = `refresh-${source}`;
+		delete f.env.SLACK_USER_TOKEN;
+		if (source !== "bot") f.file(".env", "SLACK_USER_TOKEN=refresh-user");
+		if (source !== "user") f.env.SLACK_BOT_TOKEN = token;
+		const r = await f.run(["cache-refresh", ...(envOnly ? ["--token-from-env"] : [])], [
+			{ method: "auth.test", result: { team_id: "T1" } },
+			{ method: "conversations.list", result: { channels: [{ name: "news", id: "C1" }], response_metadata: { next_cursor: "p2" } } },
+			{ method: "conversations.list", result: { channels: [{ name: "general", id: "C2" }] } },
+			{ method: "users.list", result: { members: [{ name: "a", id: "U1", profile: { email: "a@example.com" } }, { name: "gone", deleted: true }] } },
+		]);
+		assert.equal(r.code, 0, r.stderr);
+		assert.ok(r.calls.every(c => c.token === token));
+		assert.equal(r.calls[2].params.cursor, "p2");
+		assert.equal(r.stdout, "channels=2 users=1 emails=1\n");
+		const snapshot = JSON.parse(readFileSync(saved, "utf8"));
+		assert.deepEqual(snapshot.channels, { news: "C1", general: "C2" });
+		assert.deepEqual(Object.keys(snapshot.users), ["a"]);
+		assert.equal(snapshot.users.a.id, "U1");
+	}
+});
+
+test("download saves the fetched bytes at the printed absolute path without overwriting", async (t) => {
+	const f = fixture(t);
+	const url = "https://files.slack.com/files-pri/T1-F1/data";
+	const info = { method: "files.info", result: { file: { name: "data.bin", size: 3, url_private: url } } };
+	const bytes = Buffer.from([0, 0xff, 10]);
+	for (const dir of [undefined, "with spaces", ...(process.platform === "win32" ? [] : ["line\nbreak"]), "taken", "offline"]) {
+		if (dir === "taken") {
+			f.file("taken/data.bin", "original");
+			f.file("taken/data-F1.bin", "original");
+		}
+		let fetches = 0;
+		const r = await f.run(["download", "--file", dir ? url : "F1", ...(dir ? ["--dir", dir] : [])], [info], {
+			downloadBytes: async (target, token) => {
+				fetches++;
+				assert.equal(target, url);
+				assert.equal(token, f.env.SLACK_USER_TOKEN);
+				if (dir === "offline") throw new Error("offline");
+				return { contentType: undefined, body: (async function* () { yield bytes; })(), cancel: async () => {} };
+			},
+		});
+		assert.equal(fetches, 1);
+		assert.equal(r.calls[0].token, f.env.SLACK_USER_TOKEN);
+		assert.deepEqual(r.calls[0].params, { file: "F1" });
+		if (dir === "taken" || dir === "offline") {
+			assert.equal(r.code, 4, r.stderr);
+			assert.equal(r.stdout, `error=${dir === "taken" ? "file_exists" : "transport"}\n`);
+			if (dir === "taken") for (const name of ["data.bin", "data-F1.bin"]) assert.equal(readFileSync(join(f.cwd, dir, name), "utf8"), "original");
+			continue;
+		}
+		assert.equal(r.code, 0, r.stderr);
+		const encoded = /^file=F1 size=3 path=(.+)\n$/.exec(r.stdout)?.[1];
+		assert.ok(encoded);
+		const path = dir?.includes("\n") ? JSON.parse(encoded) as string : encoded;
+		assert.ok(isAbsolute(path));
+		if (dir) assert.equal(path, join(f.cwd, dir, "data.bin"));
+		else t.after(() => rmSync(dirname(path), { recursive: true, force: true }));
+		assert.deepEqual(readFileSync(path), bytes);
+	}
+});
 
 test("search sends Slack's query unchanged and adds the page trailer after the size check", async (t) => {
 	const f = fixture(t);

@@ -20,6 +20,7 @@ if (!parsed.ok) {
 			if (method === "chat.getPermalink") return { permalink: "https://example.test/message" };
 			throw new Error(`unexpected method: ${method}`);
 		},
+		downloadBytes: async () => { throw new Error("unexpected download"); },
 		uploadBytes: async () => { throw new Error("unexpected upload"); },
 	});
 }

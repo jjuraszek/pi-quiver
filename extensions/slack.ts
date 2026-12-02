@@ -28,7 +28,7 @@ import {
 	discoverRepoRoot,
 	resolveSlackConfig,
 	resolveCredential,
-	resolveToken,
+	pickCacheRefreshIdentity,
 	searchMessages,
 	readThread,
 	postMessage,
@@ -147,25 +147,6 @@ async function resolveCall(
 		otherToken: otherIdentity === "user" && cfg.userTokenCommand ? undefined : () => resolveCredential(otherIdentity, cfg, process.env, repoRoot),
 	});
 	return { token, ...workspace, deps: { apiCall: defaultApiCall, token, signal } };
-}
-
-/**
- * slack_cache_refresh's identity pick: user token when present, else bot (spec "Cache" section).
- * Pure and network-free - command configuration counts as a user credential without executing it.
- */
-export function pickCacheRefreshIdentity(
-	cfg: SlackConfig,
-	env: Record<string, string | undefined>,
-	repoRoot: string,
-): "user" | "bot" {
-	if (cfg.userTokenCommand) return "user";
-	try {
-		resolveToken("user", cfg, env, repoRoot);
-		return "user";
-	} catch (err) {
-		if (err instanceof SlackError && err.code === "missing_token") return "bot";
-		throw err;
-	}
 }
 
 /** G9: markdown_text is rejected as a posting field (spec "Tool surface") - schemas don't define

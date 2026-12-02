@@ -18,6 +18,7 @@ import {
 	parseEnvFile,
 	resolveToken,
 	resolveCredential,
+	pickCacheRefreshIdentity,
 	userConfigEnvPath,
 	type SlackConfig,
 	type SearchResult,
@@ -870,7 +871,6 @@ import slackExtension, {
 	formatToolError,
 	channelLine,
 	renderToolResult,
-	pickCacheRefreshIdentity,
 } from "../extensions/slack.ts";
 
 const EXPECTED_TOOL_NAMES = [
