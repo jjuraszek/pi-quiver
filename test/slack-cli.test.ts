@@ -136,6 +136,48 @@ test("name lookup opens person targets and stops on a missing, ambiguous or fail
 	}
 });
 
+test("mentions in sent text use one scan across headline and detail", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.env.SLACK_USER_TOKEN = "mention-reader";
+	const members = ["alice", "bob"].map(name => ({ name, id: `U${name.toUpperCase()}`, profile: { display_name: "pair" } }));
+	const r = await f.run(["post", "--channel", "C1", "--text", "@alice \\@bob @here @channel @everyone", "--detail", "@bob @missing @pair"], [auth, { method: "users.list", result: { members } }, sent, link, sent]);
+	assert.equal(r.code, 0, r.stderr);
+	assert.deepEqual(r.calls.filter(c => c.method === "chat.postMessage").map(c => c.params.text), ["<@UALICE> @bob @here @channel @everyone", "<@UBOB> @missing @pair"]);
+	assert.match(r.stderr, /@missing/);
+	assert.match(r.stderr, /@pair/);
+	for (const [args, script] of [
+		[["reply", "--channel", "C1", "--thread-ts", "1"], [sent, link]],
+		[["dm", "--user", "U1"], [openDm, sent, link]],
+		[["update", "--channel", "C1", "--ts", "1"], [{ method: "chat.update", result: { ts: "1" } }, link]],
+	] as const) {
+		const hit = await f.run([...args, "--text", "@alice"], [...script]);
+		assert.equal(hit.code, 0, hit.stderr);
+		assert.equal(hit.calls.at(-2)?.params.text, "<@UALICE>");
+	}
+	const limit = await f.run(["update", "--channel", "C1", "--ts", "1", "--text", "x".repeat(3993) + " @alice"], []);
+	assert.equal(limit.code, 4);
+	assert.equal(limit.stdout, "error=text_too_long\n");
+});
+
+test("mentions degrade to warnings on workspace, lookup or cache write failures", async (t) => {
+	for (const failure of ["workspace", "target workspace", "lookup", "write"]) {
+		const f = fixture(t);
+		f.env.SLACK_USER_TOKEN = `mention-${failure}`;
+		f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "not-a-dir/cache.json" } } }));
+		f.file("not-a-dir", "file");
+		const denied = new SlackError("missing_scope", "missing_scope");
+		const target = failure === "target workspace";
+		const script: ScriptEntry[] = failure.endsWith("workspace") ? [{ method: "auth.test", error: denied }] : [auth, { method: "users.list", ...(failure === "lookup" ? { error: denied } : { result: { members: [{ id: "U1", name: "bob" }] } }) }];
+		const r = await f.run(["post", "--channel", target ? "#named" : "C1", "--text", "\\@alice @bob"], [...script, ...(target ? [] : [sent, link])]);
+		assert.equal(r.code, target ? 4 : 0, r.stderr);
+		if (target) { assert.equal(r.stdout, "error=missing_scope\n"); continue; }
+		assert.equal(r.calls.at(-2)?.params.text, failure === "write" ? "@alice <@U1>" : "@alice @bob");
+		assert.match(r.stderr, /warning/i);
+		if (failure !== "write") { assert.match(r.stderr, /@bob/); assert.match(r.stderr, /missing_scope/); }
+	}
+});
+
 test("cache-refresh replaces the saved names using the user credential or the bot fallback", async (t) => {
 	for (const source of ["user", "bot", "env-only"]) {
 		const f = fixture(t);
@@ -344,7 +386,7 @@ test("Slack wire dispatch preserves text, blocks, thread coordinates, retries an
 	for (const kind of ["plain", "detail", "detail-file", "blocks", "reply", "dm", "canvas"]) {
 		const f = fixture(t);
 		if (["detail-file", "reply", "canvas"].includes(kind)) f.file("body", "detail\nunchanged\n");
-		const blocks = [{ type: "section", text: { type: "mrkdwn", text: "literal" } }];
+		const blocks = [{ type: "section", text: { type: "mrkdwn", text: "@literal" } }];
 		if (kind === "detail-file" || kind === "blocks") f.file("blocks", JSON.stringify(blocks));
 		let args = [...post];
 		let script: ScriptEntry[] = [sent, link];
@@ -353,17 +395,17 @@ test("Slack wire dispatch preserves text, blocks, thread coordinates, retries an
 		if (kind === "blocks") args.push("--blocks-file", "blocks");
 		if (kind.startsWith("detail")) script.push({ method: "chat.postMessage", result: { ts: "100.2" } });
 		if (kind === "reply") args = ["reply", "--channel", "C123456", "--thread-ts", "100.1", "--text-file", "body"];
-		if (kind === "dm") { args = ["dm", "--user", "U123456", "--text", "@literal"]; script = [{ method: "conversations.open", result: { channel: { id: "D123456" } } }, ...script]; }
-		if (kind === "canvas") { args = ["canvas", "--id", "F123456", "--markdown-file", "body"]; script = [{ method: "canvases.edit" }]; }
+		if (kind === "dm") { args = ["dm", "--user", "U123456", "--text", "hello"]; script = [{ method: "conversations.open", result: { channel: { id: "D123456" } } }, ...script]; }
+		if (kind === "canvas") { f.file("body", "canvas @literal"); args = ["canvas", "--id", "F123456", "--markdown-file", "body"]; script = [{ method: "canvases.edit" }]; }
 		const r = await f.run(args, script);
 		assert.equal(r.code, 0, r.stderr);
 		assert.equal(r.stderr, "");
 		assert.equal(r.stdout, kind === "canvas" ? "canvas=F123456\n" : `ts=100.1 permalink=https://example.test/p/1001${kind.startsWith("detail") ? " detail_ts=100.2" : ""}\n`);
 		for (const c of r.calls) assert.equal(c.token, "synthetic-user");
-		if (kind === "canvas") assert.deepEqual(r.calls[0].params, { canvas_id: "F123456", changes: [{ operation: "replace", document_content: { type: "markdown", markdown: "detail\nunchanged\n" } }] });
+		if (kind === "canvas") assert.deepEqual(r.calls[0].params, { canvas_id: "F123456", changes: [{ operation: "replace", document_content: { type: "markdown", markdown: "canvas @literal" } }] });
 		else {
 			const c = r.calls[kind === "dm" ? 1 : 0];
-			assert.deepEqual(c.params, { channel: kind === "dm" ? "D123456" : "C123456", text: kind === "dm" ? "@literal" : kind === "reply" ? "detail\nunchanged\n" : "hello", ...(kind === "reply" ? { thread_ts: "100.1" } : {}), ...(kind === "blocks" ? { blocks } : {}) });
+			assert.deepEqual(c.params, { channel: kind === "dm" ? "D123456" : "C123456", text: kind === "reply" ? "detail\nunchanged\n" : "hello", ...(kind === "reply" ? { thread_ts: "100.1" } : {}), ...(kind === "blocks" ? { blocks } : {}) });
 			assert.equal(c.opts?.retry, !kind.startsWith("detail"));
 			if (kind.startsWith("detail")) { assert.deepEqual(r.calls[2].params, { channel: "C123456", text: kind === "detail" ? "detail" : "detail\nunchanged\n", thread_ts: "100.1", ...(kind === "detail-file" ? { blocks } : {}) }); assert.equal(r.calls[2].opts?.retry, true); }
 			if (kind === "dm") assert.deepEqual(r.calls[0].params, { users: "U123456" });

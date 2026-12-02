@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { fetchUrl, type FetchOptions } from "../lib/fetch-core.ts";
 import { DOC_TO_MD_OPTIONS, type DocToMdDetails, type PerCallInput, type Tunables, UsageError, coerceDocToMdSettings, convertDocument, exitOnSignalKillingChildren, inspectDocument, renderHelp, resolveOptions } from "../lib/doc-to-md-core.ts";
 import { publicHandle } from "../lib/doc-to-md-handle.ts";
-import { cachedUserNames, refreshCache, resolveChannel, resolveUser, resolveWorkspace } from "../lib/slack-cache.ts";
+import { cachedUserNames, refreshCache, resolveChannel, resolveMentions, resolveUser, resolveWorkspace } from "../lib/slack-cache.ts";
 import { pickCacheRefreshIdentity, downloadFile, parseFileRef, defaultDownloadBytes, type DownloadBytes, searchMessages, searchResultText, parsePermalink, readThread, threadResultText, SLACK_TEXT_HARD_LIMIT, MAX_TEXT_LENGTH, assertTextWithinLimit, assertHeadline, defaultApiCall, defaultUploadBytes, discoverRepoRoot, ERROR_HINTS, postMessage, updateMessage, deleteMessage, pinMessage, uploadFile, type MutationResult, resolveCredential, resolveSlackConfig, SlackError, type ApiCall, type UploadBytes } from "../lib/slack-core.ts";
 
 const SLACK_HELP = `pi-quiver slack post --channel <id> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
@@ -348,10 +348,20 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 		let channel = parsed.permalink === undefined ? parsed.channel : undefined;
 		const lookupChannel = channel !== undefined && !/^[CDG][A-Z0-9]+$/.test(channel);
 		const lookupUser = parsed.user !== undefined && !/^U[A-Z0-9]+$/.test(parsed.user);
-		const workspace = lookupChannel || lookupUser || parsed.sub === "cache-refresh" || parsed.sub === "search" || (parsed.sub === "thread" && !parsed.raw) ? await resolveWorkspace({
-			token, apiCall: trackedApiCall, cfg, repoRoot: repoRoot ?? discoverRepoRoot(deps.cwd),
-			dirs: { platform: process.platform, env: deps.env, home: deps.env.HOME ?? deps.env.USERPROFILE ?? homedir() },
-		}) : undefined;
+		const needsWorkspace = lookupChannel || lookupUser || parsed.sub === "cache-refresh" || parsed.sub === "search" || (parsed.sub === "thread" && !parsed.raw);
+		const scanMentions = text?.includes("@") || detail?.includes("@");
+		let workspace: Awaited<ReturnType<typeof resolveWorkspace>> | undefined;
+		if (needsWorkspace || scanMentions) {
+			try {
+				workspace = await resolveWorkspace({
+					token, apiCall: trackedApiCall, cfg, repoRoot: repoRoot ?? discoverRepoRoot(deps.cwd),
+					dirs: { platform: process.platform, env: deps.env, home: deps.env.HOME ?? deps.env.USERPROFILE ?? homedir() },
+				});
+			} catch (err) {
+				if (needsWorkspace) throw err;
+				stderr(`warning: mention lookup unavailable: ${err instanceof Error ? err.message : String(err)}\n`);
+			}
+		}
 		if (parsed.sub === "cache-refresh") {
 			const { channels, users, emails } = await refreshCache(workspace!.cacheCtx);
 			stdout(`channels=${channels} users=${users} emails=${emails}\n`);
@@ -364,6 +374,14 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			const id = (opened.channel as { id?: unknown } | undefined)?.id;
 			if (typeof id !== "string" || !id) throw new SlackError("unexpected_response", "conversations.open returned no channel.id");
 			channel = id;
+		}
+		if (scanMentions) {
+			const fields: Parameters<typeof resolveMentions>[0] = [{ field: "text", value: text! }];
+			if (detail !== undefined) fields.push({ field: "thread_body", value: detail });
+			const mentions = await resolveMentions(fields, workspace?.cacheCtx);
+			[text, detail] = mentions.values;
+			for (const { field, name } of mentions.unresolved) stderr(`warning: unresolved mention ${name} in ${field}\n`);
+			if (mentions.lookupError !== undefined) stderr(`warning: mention lookup: ${mentions.lookupError}\n`);
 		}
 		const unfurl = parsed.noUnfurl ? { unfurl_links: false, unfurl_media: false } : {};
 		const coreDeps = { apiCall: trackedApiCall, uploadBytes: deps.uploadBytes, token, identity, thresholdChars: cfg.uploadThresholdChars };

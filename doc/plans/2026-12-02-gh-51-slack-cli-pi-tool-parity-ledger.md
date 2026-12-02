@@ -3,9 +3,9 @@
 base: e233470147b263cf311b773621ee0d6565b645a7
 verification: env -u PI_CODING_AGENT_DIR npm run test:all
 checks: commands
-iterations: 5
+iterations: 6
 allowance: 10
-returned: 9 | home | 58f03458cdbf0c75b2c629db71d55ff80cb16851
+returned: 10 | home | 7d4a554b0444a9bc6b8b09d3cf710dff36e5820c
 
 | row | status | attempts | evidence |
 |---|---|---|---|
@@ -18,7 +18,7 @@ returned: 9 | home | 58f03458cdbf0c75b2c629db71d55ff80cb16851
 | 7 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts; 31 passed, 0 failed |
 | 8 | done | 0 | timeout -k 30 120 node --test test/slack-cli.test.ts; 32 passed, 0 failed |
 | 9 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts; 34 passed, 0 failed |
-| 10 | open | 0 | |
+| 10 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts test/slack-cache.test.ts; 102 passed, 0 failed |
 | 11 | done | 0 | timeout -k 30 120 node --test test/slack-cli-safety.test.ts; 35 passed, 0 failed |
 | 12 | done | 0 | timeout -k 30 120 node --test test/slack-cli.test.ts; 34 passed, 0 failed |
 | 13 | open | 0 | |
@@ -38,3 +38,4 @@ row 8 done | Slack cache-refresh scans channels and active users with the user c
 row 11 done | Verified that invalid flags, missing inputs and unreadable files fail before credentials or Slack calls and that piped text cannot supply update content. | Extend the new command usage cases in test/slack-cli-safety.test.ts to check future flag validation.
 row 9 done | Slack commands resolve channel and user names with the acting token, reuse cached IDs and skip lookup for legacy raw targets. | Reuse the name lookup fixtures in test/slack-cli.test.ts for cache hits, misses and ambiguous users.
 row 12 done | Verified that all twelve Slack commands validate credentials on dry-run without looking up names or sending requests. | Extend the dry-run matrix in test/slack-cli.test.ts for new commands or identity options.
+row 10 done | Slack posts, replies, DMs and edits rewrite matching mentions and send unresolved names literally with a warning. | Pass undefined to resolveMentions in lib/slack-cache.ts to unescape text and report candidates without a workspace lookup.

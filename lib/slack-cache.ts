@@ -344,7 +344,7 @@ function isBoundary(text: string, atIndex: number): boolean {
  */
 export async function resolveMentions(
 	fields: { field: "text" | "thread_body"; value: string }[],
-	ctx: CacheCtx,
+	ctx: CacheCtx | undefined,
 ): Promise<{
 	values: string[];
 	unresolved: UnresolvedMention[];
@@ -387,7 +387,7 @@ export async function resolveMentions(
 		}
 	});
 
-	const cached = readCacheFile(ctx.filePath);
+	const cached = ctx && readCacheFile(ctx.filePath);
 	const resolved = new Map<string, string>();
 	const aliasTrusted = cached?.snapshot_at !== undefined;
 	// Names an aliasTrusted FULL snapshot already proved ambiguous: a live users.list call
@@ -421,7 +421,7 @@ export async function resolveMentions(
 	const outstanding = [...wanted].filter((n) => !resolved.has(n) && !conclusivelyAmbiguous.has(n));
 	let lookupError: string | undefined;
 
-	if (outstanding.length > 0) {
+	if (ctx && outstanding.length > 0) {
 		try {
 			const found = new Map<string, SlackUser>();
 			const aliasHits = new Map<string, SlackUser[]>();

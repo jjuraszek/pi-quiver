@@ -946,6 +946,12 @@ test("resolveMentions: a snapshot-proven ambiguous alias skips the live lookup e
 
 // --- gh-9: resolveMentions resolution and degradation ---
 
+test("resolveMentions: without a workspace, unescape literals and report candidates", async () => {
+	assert.deepEqual(await resolveMentions([{ field: "text", value: "\\@alice @bob @here @channel @everyone" }], undefined), {
+		values: ["@alice @bob @here @channel @everyone"], unresolved: [{ field: "text", name: "@bob" }],
+	});
+});
+
 test("resolveMentions: misses across both fields cost exactly one users.list pagination", async () => {
 	const dir = tmpDir("quiver-slack-mention-batch-");
 	const filePath = join(dir, "cache.json");
