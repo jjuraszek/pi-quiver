@@ -415,7 +415,7 @@ test("upload sends the file bytes between requesting a URL and completing the up
 });
 
 test("Slack wire dispatch preserves text, blocks, thread coordinates, retries and result order", async (t) => {
-	for (const kind of ["plain", "detail", "detail-file", "blocks", "reply", "dm", "canvas"]) {
+	for (const kind of ["plain", "detail", "detail-file", "blocks", "reply", "canvas"]) {
 		const f = fixture(t);
 		if (["detail-file", "reply", "canvas"].includes(kind)) f.file("body", "detail\nunchanged\n");
 		const blocks = [{ type: "section", text: { type: "mrkdwn", text: "@literal" } }];
@@ -427,7 +427,6 @@ test("Slack wire dispatch preserves text, blocks, thread coordinates, retries an
 		if (kind === "blocks") args.push("--blocks-file", "blocks");
 		if (kind.startsWith("detail")) script.push({ method: "chat.postMessage", result: { ts: "100.2" } });
 		if (kind === "reply") args = ["reply", "--channel", "C123456", "--thread-ts", "100.1", "--text-file", "body"];
-		if (kind === "dm") { args = ["dm", "--user", "U123456", "--text", "hello"]; script = [{ method: "conversations.open", result: { channel: { id: "D123456" } } }, ...script]; }
 		if (kind === "canvas") { f.file("body", "canvas @literal"); args = ["canvas", "--id", "F123456", "--markdown-file", "body"]; script = [{ method: "canvases.edit" }]; }
 		const r = await f.run(args, script);
 		assert.equal(r.code, 0, r.stderr);
@@ -436,13 +435,34 @@ test("Slack wire dispatch preserves text, blocks, thread coordinates, retries an
 		for (const c of r.calls) assert.equal(c.token, "synthetic-user");
 		if (kind === "canvas") assert.deepEqual(r.calls[0].params, { canvas_id: "F123456", changes: [{ operation: "replace", document_content: { type: "markdown", markdown: "canvas @literal" } }] });
 		else {
-			const c = r.calls[kind === "dm" ? 1 : 0];
-			assert.deepEqual(c.params, { channel: kind === "dm" ? "D123456" : "C123456", text: kind === "reply" ? "detail\nunchanged\n" : "hello", ...(kind === "reply" ? { thread_ts: "100.1" } : {}), ...(kind === "blocks" ? { blocks } : {}) });
+			const c = r.calls[0];
+			assert.deepEqual(c.params, { channel: "C123456", text: kind === "reply" ? "detail\nunchanged\n" : "hello", ...(kind === "reply" ? { thread_ts: "100.1" } : {}), ...(kind === "blocks" ? { blocks } : {}) });
 			assert.equal(c.opts?.retry, !kind.startsWith("detail"));
 			if (kind.startsWith("detail")) { assert.deepEqual(r.calls[2].params, { channel: "C123456", text: kind === "detail" ? "detail" : "detail\nunchanged\n", thread_ts: "100.1", ...(kind === "detail-file" ? { blocks } : {}) }); assert.equal(r.calls[2].opts?.retry, true); }
-			if (kind === "dm") assert.deepEqual(r.calls[0].params, { users: "U123456" });
 		}
 	}
+});
+
+test("DM wire dispatch sends an unresolved mention unchanged and warns after a live miss", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	const token = f.env.SLACK_USER_TOKEN = "dm-unresolved-mention";
+	const r = await f.run(["dm", "--user", "U123456", "--text", "@literal"], [
+		auth,
+		{ method: "conversations.open", result: { channel: { id: "D123456" } } },
+		{ method: "users.list", result: { members: [] } },
+		sent,
+		link,
+	]);
+	assert.deepEqual(r.calls.map(c => c.method), ["auth.test", "conversations.open", "users.list", "chat.postMessage", "chat.getPermalink"]);
+	for (const c of r.calls) assert.equal(c.token, token);
+	assert.deepEqual(r.calls[1].params, { users: "U123456" });
+	assert.deepEqual(r.calls[3].params, { channel: "D123456", text: "@literal" });
+	assert.equal(r.calls[3].opts?.retry, true);
+	assert.deepEqual(r.calls[4].params, { channel: "D123456", message_ts: "100.1" });
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, "ts=100.1 permalink=https://example.test/p/1001\n");
+	assert.equal(r.stderr, "warning: unresolved mention @literal in text\n");
 });
 
 test("bot multiline dispatch and unfurl preserve parent, detail and DM blocks", async (t) => {
