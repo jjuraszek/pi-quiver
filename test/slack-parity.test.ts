@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { TObject } from "@sinclair/typebox";
 import slackExtension from "../extensions/slack.ts";
 import { SLACK_COMMANDS } from "../bin/pi-quiver.ts";
 
@@ -58,7 +59,7 @@ test("registered Slack parameters, CLI flags and documented counterparts agree",
 	const rows = table.split("\n").filter(line => line.startsWith("| ")).map(line => line.split("|").map(cell => cell.trim()));
 	for (const def of defs) {
 		for (const [command, parameters] of Object.entries(tools[def.name])) {
-			assert.deepEqual(Object.keys(parameters).sort(), Object.keys(def.parameters.properties).sort(), def.name);
+			assert.deepEqual(Object.keys(parameters).sort(), Object.keys((def.parameters as TObject).properties).sort(), def.name);
 			assert.ok(rows.some(([, tool, commands]) => tool === `\`${def.name}\`` && commands.split(", ").includes(`\`${command}\``)), `${def.name} documents ${command}`);
 			const flags = mappedFlags.get(command) ?? new Set<string>();
 			for (const value of Object.values(parameters)) {

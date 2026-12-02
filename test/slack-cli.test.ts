@@ -223,7 +223,7 @@ test("cache-refresh preserves the saved snapshot when a list response is missing
 			assert.equal(r.code, 4, `missing ${missing}: ${r.stdout}${r.stderr}`);
 			assert.equal(r.stdout, "error=unexpected_response\n");
 			assert.deepEqual(readFileSync(saved), Buffer.from(original));
-			assert.deepEqual(fetch.mock.calls.map(call => new URL(call.arguments[0]).pathname), [
+			assert.deepEqual(fetch.mock.calls.map(call => new URL(String(call.arguments[0])).pathname), [
 				"/api/auth.test", "/api/conversations.list", ...(missing === "members" ? ["/api/users.list"] : []),
 			]);
 		} finally { fetch.mock.restore(); }
@@ -852,9 +852,9 @@ test("exit codes distinguish missing acknowledgements, explicit rejections and d
 		["download", ["--file", "F1"], undefined, 4, "error=transport\n"],
 		["cache-refresh", [], undefined, 4, "error=transport\n"],
 	] as const) {
-		const fetch = t.mock.method(globalThis, "fetch", async () => response ?? new Response({
-			async *[Symbol.asyncIterator]() { throw new Error("connection lost after headers"); },
-		}));
+		const fetch = t.mock.method(globalThis, "fetch", async () => response ?? new Response(new ReadableStream({
+			pull() { throw new Error("connection lost after headers"); },
+		})));
 		const r = await f.run([command, ...flags], [], { apiCall: cli.cliApiCall(command) });
 		fetch.mock.restore();
 		assert.equal(r.code, code, `${command}: ${r.stderr}`);
