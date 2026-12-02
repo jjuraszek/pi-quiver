@@ -151,10 +151,6 @@ test("name lookup stops before mutation when a lookup reply is malformed", async
 			f.env.SLACK_USER_TOKEN = `malformed-lookup-${lookup}`;
 			const responses: Record<string, unknown> = {
 				"/api/auth.test": { ok: true, ...auth.result },
-				"/api/conversations.open": { ok: true, ...openDm.result },
-				"/api/chat.delete": { ok: true },
-				[`/api/${sent.method}`]: { ok: true, ...sent.result },
-				[`/api/${link.method}`]: { ok: true, ...link.result },
 				[`/api/${lookup}`]: { ok: true, ...response },
 			};
 			const fetch = row.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));

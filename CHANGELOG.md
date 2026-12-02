@@ -5,7 +5,7 @@ one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
 ## Unreleased
 
-- The Slack CLI adds `update`, `delete`, `pin`, `upload`, `thread`, `search`, `download`, and `cache-refresh`. Channel and user targets accept names as well as IDs. In `post`, `reply`, and `dm` text, `@name` now mentions a matching workspace user; write `\@name` to keep it literal. Malformed channel or user list replies now fail with `unexpected_response` in the pi tools and the CLI. (#51)
+- The Slack CLI adds `update`, `delete`, `pin`, `upload`, `thread`, `search`, `download`, and `cache-refresh`. Channel and user targets accept names as well as IDs. In `post`, `reply`, and `dm` text, `@name` now mentions a matching workspace user; write `\@name` to keep it literal. Malformed channel or user list replies now fail with `unexpected_response` in the pi tools and the CLI. The pi tools and the CLI look up channels and users named like object members (such as `constructor`) as names. (#51)
 
 ## v6.18.1 - 2026-12-01
 
