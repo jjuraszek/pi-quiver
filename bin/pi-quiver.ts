@@ -421,7 +421,8 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 					throw new SlackError("transport", "Slack file request failed.");
 				}
 			};
-			const result = await downloadFile({ fileId: fileId!, dir: parsed.dir === undefined ? undefined : resolve(deps.cwd, parsed.dir) }, { ...coreDeps, downloadBytes });
+			const dir = parsed.dir === undefined ? undefined : resolve(deps.cwd, parsed.dir);
+			const result = await downloadFile({ fileId: fileId!, dir }, { ...coreDeps, downloadBytes, reportUnusableDir: true });
 			const path = /^"|\p{Cc}/u.test(result.path) ? JSON.stringify(result.path) : result.path;
 			stdout(`file=${result.file_id} size=${result.size} path=${path}\n`);
 			return 0;

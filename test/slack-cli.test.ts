@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCliArgs } from "../bin/pi-quiver.ts";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -313,7 +313,11 @@ test("download saves the fetched bytes at the printed absolute path without over
 	const url = "https://files.slack.com/files-pri/T1-F1/data";
 	const info = { method: "files.info", result: { file: { name: "data.bin", size: 3, url_private: url } } };
 	const bytes = Buffer.from([0, 0xff, 10]);
-	for (const dir of [undefined, "with spaces", ...(process.platform === "win32" ? [] : ["line\nbreak"]), "taken", "offline", "not-a-dir"]) {
+	// Windows chmod cannot make a directory read-only, and root can bypass POSIX mode bits.
+	const readOnly = process.platform === "win32" || process.getuid?.() === 0 ? [] : ["read-only"];
+	for (const dir of [undefined, "with spaces", ...(process.platform === "win32" ? [] : ["line\nbreak"]), "taken", "offline", "not-a-dir", ...readOnly]) {
+		const lockedDir = dir === "read-only" ? join(f.cwd, dir) : undefined;
+		if (lockedDir) mkdirSync(lockedDir, { mode: 0o500 });
 		if (dir === "not-a-dir") f.file(dir, "occupied");
 		if (dir === "taken") {
 			f.file("taken/data.bin", "original");
@@ -328,7 +332,15 @@ test("download saves the fetched bytes at the printed absolute path without over
 				if (dir === "offline") throw new Error("offline");
 				return { contentType: undefined, body: (async function* () { yield bytes; })(), cancel: async () => {} };
 			},
+		}).finally(() => {
+			if (lockedDir) chmodSync(lockedDir, 0o700);
 		});
+		if (lockedDir) {
+			assert.equal(r.code, 4);
+			assert.equal(r.stdout, "error=invalid_dir\n");
+			assert.deepEqual(readdirSync(lockedDir), []);
+			continue;
+		}
 		if (dir === "not-a-dir") {
 			assert.equal(fetches, 0);
 			assert.equal(r.code, 4);

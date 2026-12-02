@@ -1009,21 +1009,26 @@ function writeError(err: unknown): SlackError {
 	return new SlackError("write_failed", `Could not save Slack file: ${(err as Error).message}`);
 }
 
-async function createDownload(dir: string, name: string, id: string) {
+async function createDownload(dir: string, name: string, id: string, reportUnusableDir?: boolean) {
 	const ext = extname(name);
 	for (const filename of [name, `${name.slice(0, name.length - ext.length)}-${id}${ext}`]) {
 		const path = join(dir, filename);
 		try {
 			return { path, handle: await open(path, "wx", 0o600) };
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw writeError(err);
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code === "EEXIST") continue;
+			if (reportUnusableDir && (code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT" || code === "ENOTDIR")) {
+				throw new SlackError("invalid_dir", `Cannot use download directory: ${(err as Error).message}`);
+			}
+			throw writeError(err);
 		}
 	}
 	throw new SlackError("file_exists", "Both download names are taken. Choose another dir.");
 }
 
 export async function downloadFile(
-	args: { fileId: string; dir?: string }, deps: CoreDeps & { downloadBytes: DownloadBytes },
+	args: { fileId: string; dir?: string }, deps: CoreDeps & { downloadBytes: DownloadBytes; reportUnusableDir?: boolean },
 ) {
 	const { fileId } = args;
 	const data = await deps.apiCall("files.info", deps.token, { file: fileId }, { retry: true, signal: deps.signal });
@@ -1062,7 +1067,7 @@ export async function downloadFile(
 		if (isHtml(response.contentType) && !isHtml(mimetype)) {
 			throw new SlackError("file_auth_redirect", "Slack returned an HTML page instead of the requested file.");
 		}
-		const { path, handle } = await createDownload(dir, safeDownloadName(name, fileId), fileId);
+		const { path, handle } = await createDownload(dir, safeDownloadName(name, fileId), fileId, deps.reportUnusableDir);
 		ownedPath = path;
 		let size = 0;
 		try {
