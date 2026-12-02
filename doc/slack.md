@@ -149,7 +149,7 @@ Except for `search` and `thread`, success prints one line of `key=value` fields.
 | Download | `file=F123456 size=12 path=/tmp/slack/report notes.txt` |
 | Cache refresh | `channels=4 users=9 emails=8` |
 
-`search` prints compact matches, ending with `total: <n> | page: <p> of <pages>`. `thread` prints one line per message, then `complete: true` or `complete: false` with a `next_cursor:` for a capped read. Resume with `--cursor`. A read that Slack throttles on its first request reports `complete: false` with no `next_cursor:`; rerun the same command. `--raw` prints a JSON array instead; completion, cursor and throttle caveats go to stderr. Search and thread bodies over 32 KB or 1000 lines spill to a temp file; stdout shows its path and a preview.
+`search` prints compact matches, ending with `total: <n> | page: <p> of <pages>`. `thread` prints one line per message, then `complete: true` or `complete: false` with a `next_cursor:` for a capped read. Resume with `--cursor`. If Slack throttles the first request, the read reports `complete: false` and echoes any supplied `--cursor` as `next_cursor:`. Retry with that cursor, or without `--cursor` if you did not supply one. `--raw` prints a JSON array instead; completion, cursor and throttle caveats go to stderr. Search and thread bodies over 32 KB or 1000 lines spill to a temp file; stdout shows its path and a preview.
 
 On upload fallback, `detail_ts` is the `Detail attached.` intro reply's
 timestamp, not an uploaded file ID. For an uploaded reply, `ts` is the
