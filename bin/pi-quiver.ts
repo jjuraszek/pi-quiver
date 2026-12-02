@@ -447,7 +447,14 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 		}
 		let result: MutationResult & { fileId?: string };
 		if (upload) {
-			result = await uploadFile({ ...upload, channel: channel!, title: parsed.title, thread_ts: parsed.threadTs, initial_comment: parsed.initialComment }, coreDeps);
+			const apiCall: ApiCall = async (...args) => {
+				const data = await trackedApiCall(...args);
+				const files = data.files;
+				if (args[0] !== "files.completeUploadExternal" || !Array.isArray(files) || files[0]?.permalink !== "") return data;
+				// Let uploadFile issue its missing-link warning without failing an acknowledged upload.
+				return { ...data, files: [{ ...files[0], permalink: undefined }, ...files.slice(1)] };
+			};
+			result = await uploadFile({ ...upload, channel: channel!, title: parsed.title, thread_ts: parsed.threadTs, initial_comment: parsed.initialComment }, { ...coreDeps, apiCall });
 		} else if (parsed.sub === "update") {
 			result = await updateMessage({ channel: channel!, ts: parsed.ts!, text, blocks }, coreDeps);
 		} else if (parsed.sub === "delete" || parsed.sub === "pin") {

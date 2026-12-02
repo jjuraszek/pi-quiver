@@ -422,11 +422,12 @@ test("upload sends the file bytes between requesting a URL and completing the up
 	const url = "https://example.test/upload";
 	const permalink = "https://example.test/files/F1";
 	const args = ["upload", "--channel", "C1", "--path", "image.bin"];
-	for (const mode of ["full", "no permalink", "rejected", "offline"]) {
+	for (const mode of ["full", "no permalink", "empty permalink", "rejected", "offline"]) {
 		const full = mode === "full";
+		const completedFile = full ? { permalink } : mode === "empty permalink" ? { permalink: "" } : {};
 		const script: ScriptEntry[] = mode === "offline" ? [{ method: "files.getUploadURLExternal", error: new SlackError("transport", "offline") }] : [
 			{ method: "files.getUploadURLExternal", result: { ok: true, upload_url: url, file_id: "F1" } },
-			{ method: "files.completeUploadExternal", ...(mode === "rejected" ? { error: new SlackError("channel_not_found", "upload rejected") } : { result: { ok: true, files: [full ? { permalink } : {}] } }) },
+			{ method: "files.completeUploadExternal", ...(mode === "rejected" ? { error: new SlackError("channel_not_found", "upload rejected") } : { result: { ok: true, files: [completedFile] } }) },
 		];
 		let uploads = 0;
 		const r = await f.run([...args, ...(full ? ["--filename", "photo.bin", "--title", "Photo", "--thread-ts", "100.1", "--initial-comment", "@literal"] : [])], script, {
@@ -440,7 +441,9 @@ test("upload sends the file bytes between requesting a URL and completing the up
 		assert.equal(uploads, mode === "offline" ? 0 : 1);
 		assert.equal(r.code, mode === "offline" ? 5 : mode === "rejected" ? 4 : 0, r.stderr);
 		assert.equal(r.stdout, mode === "offline" ? "" : mode === "rejected" ? "error=channel_not_found\n" : `file=F1${full ? ` permalink=${permalink}` : ""}\n`);
-		if (mode === "no permalink") assert.match(r.stderr, /permalink/);
+		if (mode === "no permalink" || mode === "empty permalink") {
+			assert.equal(r.stderr, "Could not find a permalink on the completed upload response.\n");
+		}
 		assert.deepEqual(r.calls[0].params, { filename: full ? "photo.bin" : "image.bin", length: bytes.length });
 		if (mode !== "offline") assert.deepEqual(r.calls[1].params, {
 			channel_id: "C1", files: JSON.stringify([full ? { id: "F1", title: "Photo" } : { id: "F1" }]),
