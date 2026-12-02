@@ -844,14 +844,27 @@ test("exit codes distinguish missing acknowledgements, explicit rejections and d
 
 test("exit codes preserve acknowledged mutations when a permalink lookup fails", async (t) => {
 	const f = fixture(t);
-	for (const command of ["update", "pin"]) {
-		const r = await f.run([command, "--channel", "C1", "--ts", "1", ...(command === "update" ? ["--text", "x"] : [])], [
-			{ method: command === "update" ? "chat.update" : "pins.add", result: { ts: "1" } },
-			{ method: link.method, error: new SlackError("transport", "synthetic-user") },
-		]);
-		assert.equal(r.code, 0);
-		assert.equal(r.stdout, "ts=1\n");
-		assert.match(r.stderr, /permalink.*<redacted>/);
+	for (const [command, kind, permalink] of [
+		["update", "transport failure", undefined],
+		["pin", "transport failure", undefined],
+		["update", "missing URL", { ok: true }],
+		["pin", "missing URL", { ok: true }],
+		["pin", "empty URL", { ok: true, permalink: "" }],
+	] as const) {
+		const row = `${command}: ${kind}`;
+		const mutation = command === "update" ? "chat.update" : "pins.add";
+		const fetch = t.mock.method(globalThis, "fetch", async (input: string) => {
+			if (input.endsWith(`/${mutation}`)) return Response.json({ ok: true, ts: "1" });
+			if (permalink === undefined) throw new Error(f.env.SLACK_USER_TOKEN);
+			return Response.json(permalink);
+		});
+		const r = await f.run([command, "--channel", "C1", "--ts", "1", ...(command === "update" ? ["--text", "x"] : [])], [], { apiCall: cli.cliApiCall(command) });
+		fetch.mock.restore();
+		assert.deepEqual(fetch.mock.calls.map(({ arguments: [input] }) => new URL(String(input)).pathname), [`/api/${mutation}`, `/api/${link.method}`], row);
+		assert.equal(r.code, 0, row);
+		assert.equal(r.stdout, "ts=1\n", row);
+		assert.match(r.stderr, /^Could not fetch a permalink for this message: [^\n]+\n$/, row);
+		if (permalink === undefined) assert.match(r.stderr, /<redacted>/, row);
 	}
 });
 
