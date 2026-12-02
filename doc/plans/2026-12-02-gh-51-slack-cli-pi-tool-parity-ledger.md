@@ -43,3 +43,4 @@ row 13 done | New Slack mutations exit 5 without an acknowledgement, while rejec
 row 14 done | Documented all twelve Slack commands, including name lookup, mention rewriting, output formats and retry rules, and checked installed help against the parser. | Extend test/slack-parity.test.ts and the parity table in doc/slack.md when either surface gains a tool, parameter, command or flag.
 amended | 1 item(s) | Shared validation of Slack list replies
 amended | 3 item(s) | Bodies that are not a JSON object
+amended | 1 item(s) | Null bodies only keep the old handling
