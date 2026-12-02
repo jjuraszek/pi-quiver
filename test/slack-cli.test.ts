@@ -114,6 +114,57 @@ test("update sends only the supplied content and prints the edited message perma
 	}
 });
 
+test("delete removes the message and prints its timestamp without a permalink lookup", async (t) => {
+	const f = fixture(t);
+	const target = { channel: "C1", ts: "100.1" };
+	const r = await f.run(["delete", "--channel", target.channel, "--ts", target.ts], [{ method: "chat.delete", result: { ok: true } }]);
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, "ts=100.1\n");
+	assert.deepEqual(r.calls.map(c => c.params), [target]);
+});
+
+test("pin pins the message and prints its permalink", async (t) => {
+	const f = fixture(t);
+	const r = await f.run(["pin", "--channel", "C1", "--ts", "100.1"], [{ method: "pins.add", result: { ok: true } }, link]);
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, "ts=100.1 permalink=https://example.test/p/1001\n");
+	assert.deepEqual(r.calls.map(c => c.params), [{ channel: "C1", timestamp: "100.1" }, { channel: "C1", message_ts: "100.1" }]);
+});
+
+test("upload sends the file bytes between requesting a URL and completing the upload", async (t) => {
+	const f = fixture(t);
+	const bytes = Buffer.from([0, 0xff, 10]);
+	writeFileSync(join(f.cwd, "image.bin"), bytes);
+	const url = "https://example.test/upload";
+	const permalink = "https://example.test/files/F1";
+	const args = ["upload", "--channel", "C1", "--path", "image.bin"];
+	for (const mode of ["full", "no permalink", "rejected", "offline"]) {
+		const full = mode === "full";
+		const script: ScriptEntry[] = mode === "offline" ? [{ method: "files.getUploadURLExternal", error: new SlackError("transport", "offline") }] : [
+			{ method: "files.getUploadURLExternal", result: { ok: true, upload_url: url, file_id: "F1" } },
+			{ method: "files.completeUploadExternal", ...(mode === "rejected" ? { error: new SlackError("channel_not_found", "upload rejected") } : { result: { ok: true, files: [full ? { permalink } : {}] } }) },
+		];
+		let uploads = 0;
+		const r = await f.run([...args, ...(full ? ["--filename", "photo.bin", "--title", "Photo", "--thread-ts", "100.1", "--initial-comment", "@literal"] : [])], script, {
+			uploadBytes: async (target, body) => {
+				assert.equal(script[0]?.method, "files.completeUploadExternal");
+				assert.equal(target, url);
+				assert.deepEqual(Buffer.from(body), bytes);
+				uploads++;
+			},
+		});
+		assert.equal(uploads, mode === "offline" ? 0 : 1);
+		assert.equal(r.code, mode === "offline" ? 5 : mode === "rejected" ? 4 : 0, r.stderr);
+		assert.equal(r.stdout, mode === "offline" ? "" : mode === "rejected" ? "error=channel_not_found\n" : `file=F1${full ? ` permalink=${permalink}` : ""}\n`);
+		if (mode === "no permalink") assert.match(r.stderr, /permalink/);
+		assert.deepEqual(r.calls[0].params, { filename: full ? "photo.bin" : "image.bin", length: bytes.length });
+		if (mode !== "offline") assert.deepEqual(r.calls[1].params, {
+			channel_id: "C1", files: JSON.stringify([full ? { id: "F1", title: "Photo" } : { id: "F1" }]),
+			...(full ? { thread_ts: "100.1", initial_comment: "@literal" } : {}),
+		});
+	}
+});
+
 test("Slack wire dispatch preserves text, blocks, thread coordinates, retries and result order", async (t) => {
 	for (const kind of ["plain", "detail", "detail-file", "blocks", "reply", "dm", "canvas"]) {
 		const f = fixture(t);
