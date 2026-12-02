@@ -53,6 +53,35 @@ function writeCacheFile(path: string, data: SlackCacheFile): void {
 	writeFileSync(path, JSON.stringify(data, null, 2));
 }
 
+test("target and refresh list scans reject malformed pages without saving", async (t) => {
+	const auth = { method: "auth.test", result: { team_id: "T1" } };
+	for (const [name, run, script] of [
+		["channel lookup: missing array", (ctx) => resolveChannel("#news", ctx), [
+			{ method: "conversations.list", result: {} },
+		]],
+		["user lookup: missing ID", (ctx) => resolveUser("@alice", ctx), [
+			{ method: "users.list", result: { members: [{ name: "alice" }] } }, auth,
+		]],
+		["channel refresh: non-string cursor", refreshCache, [
+			auth, { method: "conversations.list", result: { channels: [], response_metadata: { next_cursor: false } } },
+			{ method: "users.list", result: { members: [] } },
+		]],
+		["user refresh: empty name", refreshCache, [
+			auth, { method: "conversations.list", result: { channels: [] } },
+			{ method: "users.list", result: { members: [{ id: "U1", name: "" }] } },
+		]],
+	] satisfies [string, (ctx: Parameters<typeof refreshCache>[0]) => Promise<unknown>, ScriptEntry[]][]) {
+		await t.test(name, async (row) => {
+			const dir = tmpDir("quiver-slack-malformed-list-");
+			row.after(() => rmSync(dir, { recursive: true, force: true }));
+			const filePath = join(dir, "cache.json");
+			const { apiCall } = scriptedApiCall(script);
+			await assert.rejects(run({ apiCall, token: name, filePath }), (err) => err instanceof SlackError && err.code === "unexpected_response");
+			assert.equal(existsSync(filePath), false);
+		});
+	}
+});
+
 test("resolveWorkspace rejects an authenticated mismatch but ignores an unavailable second identity", async () => {
 	for (const mode of ["mismatch", "missing", "invalid"]) {
 		const { apiCall, calls } = scriptedApiCall([
@@ -1047,6 +1076,21 @@ test("resolveMentions: alias hit is trusted from cache only when snapshot_at is 
 	rmSync(dir, { recursive: true, force: true });
 });
 
+test("resolveMentions: a malformed page leaves the mention literal and does not save", async (t) => {
+	const dir = tmpDir("quiver-slack-mention-malformed-");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const filePath = join(dir, "cache.json");
+	const { apiCall } = scriptedApiCall([
+		{ method: "users.list", result: { members: [{ name: "alice", id: "U1" }], response_metadata: { next_cursor: null } } },
+		{ method: "auth.test", result: { team_id: "T1" } },
+	]);
+	const out = await resolveMentions([{ field: "text", value: "@alice" }], { apiCall, token: "malformed-mention", filePath });
+	assert.deepEqual(out.values, ["@alice"]);
+	assert.deepEqual(out.unresolved, [{ field: "text", name: "@alice" }]);
+	assert.match(out.lookupError ?? "", /users\.list.*next_cursor/);
+	assert.equal(existsSync(filePath), false);
+});
+
 test("resolveMentions: users.list transport failure degrades to all-literal with lookupError", async () => {
 	const dir = tmpDir("quiver-slack-mention-transport-");
 	const filePath = join(dir, "cache.json");
@@ -1142,7 +1186,7 @@ test("refreshCache: excludes deleted users with an active user's alias", async (
 			{ method: "conversations.list", result: { channels: [] } },
 			{ method: "users.list", result: { members: [
 				{ id: "U000001", name: "active", profile: { display_name: "Alex" } },
-				{ id: "U000002", name: "former", deleted: true, profile: { real_name: "Alex" } },
+				{ name: "former", deleted: true, profile: { real_name: "Alex" } },
 			] } },
 		]);
 		const ctx = { apiCall, token: "deleted-refresh-token", filePath };

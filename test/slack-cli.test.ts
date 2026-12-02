@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCliArgs } from "../bin/pi-quiver.ts";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -125,7 +125,7 @@ test("name lookup opens person targets and stops on a missing, ambiguous or fail
 		assert.equal(r.calls.at(-2)?.params.channel, "D1");
 	}
 	for (const [target, code, call] of [
-		["#missing", "name_not_found", { method: "conversations.list" }],
+		["#missing", "name_not_found", { method: "conversations.list", result: { channels: [] } }],
 		["@pair", "ambiguous_user", users],
 		["#general", "missing_scope", { method: "conversations.list", error: new SlackError("missing_scope", "denied") }],
 	] as const) {
@@ -136,21 +136,37 @@ test("name lookup opens person targets and stops on a missing, ambiguous or fail
 	}
 });
 
-test("name lookup stops before mutation when a DM target opens with an empty channel ID", async (t) => {
-	const f = fixture(t);
-	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
-	f.file("cache.json", JSON.stringify({ team_id: "T1", channels: {}, users: { alice: { id: "U1" } } }));
-	f.env.SLACK_USER_TOKEN = "empty-dm-target";
-	const responses: Record<string, unknown> = {
-		"/api/auth.test": { ok: true, ...auth.result },
-		"/api/conversations.open": { ok: true, channel: { id: "" } },
-		"/api/chat.delete": { ok: true },
-	};
-	const fetch = t.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
-	const r = await f.run(["delete", "--channel", "@alice", "--ts", "1"], [], { apiCall: cli.cliApiCall("delete") });
-	assert.equal(r.code, 4, r.stdout + r.stderr);
-	assert.equal(r.stdout, "error=unexpected_response\n");
-	assert.deepEqual(fetch.mock.calls.map(({ arguments: [url] }) => new URL(String(url)).pathname), ["/api/auth.test", "/api/conversations.open"]);
+test("name lookup stops before mutation when a lookup reply is malformed", async (t) => {
+	for (const [name, sub, flags, lookup, response] of [
+		["empty DM channel ID", "delete", ["--channel", "@alice", "--ts", "1"], "conversations.open", { channel: { id: "" } }],
+		["missing channel ID", "delete", ["--channel", "#general", "--ts", "1"], "conversations.list", { channels: [{ name: "general" }] }],
+		["empty user ID", "dm", ["--user", "@alice", "--text", "hi"], "users.list", { members: [{ name: "alice", id: "" }] }],
+	] as const) {
+		await t.test(name, async (row) => {
+			const f = fixture(row);
+			f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+			const original = lookup === "conversations.open"
+				? JSON.stringify({ team_id: "T1", channels: {}, users: { alice: { id: "U1" } } }) : undefined;
+			if (original !== undefined) f.file("cache.json", original);
+			f.env.SLACK_USER_TOKEN = `malformed-lookup-${lookup}`;
+			const responses: Record<string, unknown> = {
+				"/api/auth.test": { ok: true, ...auth.result },
+				"/api/conversations.open": { ok: true, ...openDm.result },
+				"/api/chat.delete": { ok: true },
+				[`/api/${sent.method}`]: { ok: true, ...sent.result },
+				[`/api/${link.method}`]: { ok: true, ...link.result },
+				[`/api/${lookup}`]: { ok: true, ...response },
+			};
+			const fetch = row.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
+			const r = await f.run([sub, ...flags], [], { apiCall: cli.cliApiCall(sub) });
+			assert.equal(r.code, 4, r.stdout + r.stderr);
+			assert.equal(r.stdout, "error=unexpected_response\n");
+			assert.deepEqual(fetch.mock.calls.map(({ arguments: [url] }) => new URL(String(url)).pathname), ["/api/auth.test", `/api/${lookup}`]);
+			const saved = join(f.cwd, "cache.json");
+			if (original === undefined) assert.equal(existsSync(saved), false);
+			else assert.equal(readFileSync(saved, "utf8"), original);
+		});
+	}
 });
 
 test("mentions in sent text use one scan across headline and detail", async (t) => {
@@ -215,18 +231,25 @@ test("workspace failures stop named targets but only warn for mentions", async (
 });
 
 test("mentions degrade to warnings on lookup or cache write failures", async (t) => {
-	for (const failure of ["lookup", "write"]) {
-		const f = fixture(t);
-		f.env.SLACK_USER_TOKEN = `mention-${failure}`;
-		f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "not-a-dir/cache.json" } } }));
-		f.file("not-a-dir", "file");
-		const denied = new SlackError("missing_scope", "missing_scope");
-		const users: ScriptEntry = { method: "users.list", ...(failure === "lookup" ? { error: denied } : { result: { members: [{ id: "U1", name: "bob" }] } }) };
-		const r = await f.run(["post", "--channel", "C1", "--text", "\\@alice @bob"], [auth, users, sent, link]);
-		assert.equal(r.code, 0, r.stderr);
-		assert.equal(r.calls.at(-2)?.params.text, failure === "write" ? "@alice <@U1>" : "@alice @bob");
-		assert.match(r.stderr, /warning/i);
-		if (failure !== "write") { assert.match(r.stderr, /@bob/); assert.match(r.stderr, /missing_scope/); }
+	for (const [failure, reply, text, sentText, warning, unresolved] of [
+		["lookup", { error: new SlackError("missing_scope", "missing_scope") }, "\\@alice @bob", "@alice @bob", /missing_scope/, "@bob"],
+		["write", { result: { members: [{ id: "U1", name: "bob" }] } }, "\\@alice @bob", "@alice <@U1>", /warning/i, undefined],
+		["malformed page", { result: { members: [{ name: "alice" }] } }, "@alice", "@alice", /^warning: mention lookup: users\.list/m, "@alice"],
+	] as const) {
+		await t.test(failure, async (row) => {
+			const f = fixture(row);
+			f.env.SLACK_USER_TOKEN = `mention-${failure}`;
+			const cachePath = failure === "write" ? "not-a-dir/cache.json" : "cache.json";
+			f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath } } }));
+			if (failure === "write") f.file("not-a-dir", "file");
+			const r = await f.run(["post", "--channel", "C1", "--text", text], [auth, { method: "users.list", ...reply }, sent, link]);
+			assert.equal(r.code, 0, r.stderr);
+			assert.equal(r.calls.at(-2)?.params.text, sentText);
+			assert.match(r.stderr, /^warning: /m);
+			assert.match(r.stderr, warning);
+			if (unresolved !== undefined) assert.ok(r.stderr.includes(`warning: unresolved mention ${unresolved} in text`));
+			assert.equal(existsSync(join(f.cwd, cachePath)), false);
+		});
 	}
 });
 
@@ -267,6 +290,7 @@ test("cache-refresh preserves the saved snapshot when a list response is malform
 		["missing channels array", { ok: true }, undefined],
 		["channel missing its ID", { ok: true, channels: [{ name: "news" }] }, undefined],
 		["user missing its ID", channels, { ok: true, members: [{ name: "alice" }] }],
+		["non-string cursor", { ...channels, response_metadata: { next_cursor: false } }, undefined],
 	] as const) {
 		await t.test(name, async (row) => {
 			const saved = f.file("snapshot.json", original.toString());
