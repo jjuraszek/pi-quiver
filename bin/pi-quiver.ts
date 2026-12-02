@@ -264,14 +264,26 @@ export function cliApiCall(sub: SlackArgs["sub"]): ApiCall {
 				&& (typeof data?.team_id !== "string" || data.team_id === "")) {
 				throw new SlackError("unexpected_response", `${method} returned no team_id.`);
 			}
+			if (sub !== "dm" && method === "conversations.open" && data?.ok !== false && data?.channel?.id === "") {
+				throw new SlackError("unexpected_response", `${method} returned an empty channel.id.`);
+			}
 			if ((sub === "update" || sub === "pin") && method === "chat.getPermalink" && data?.ok !== false
 				&& (typeof data?.permalink !== "string" || data.permalink === "")) {
 				throw new SlackError("unexpected_response", `${method} returned no permalink.`);
 			}
 			if (sub === "cache-refresh" && data?.ok !== false) {
 				const list = method === "conversations.list" ? "channels" : method === "users.list" ? "members" : undefined;
-				if (list !== undefined && !Array.isArray(data?.[list])) {
-					throw new SlackError("unexpected_response", `${method} returned no ${list} array.`);
+				if (list !== undefined) {
+					const records = data?.[list];
+					if (!Array.isArray(records)) {
+						throw new SlackError("unexpected_response", `${method} returned no ${list} array.`);
+					}
+					for (const record of records as ({ name?: unknown; id?: unknown; deleted?: unknown } | null)[]) {
+						if (list === "members" && record?.deleted === true) continue;
+						if (typeof record?.name !== "string" || !record.name || typeof record.id !== "string" || !record.id) {
+							throw new SlackError("unexpected_response", `${method} returned a record without a name or ID.`);
+						}
+					}
 				}
 			}
 			return data;

@@ -136,6 +136,23 @@ test("name lookup opens person targets and stops on a missing, ambiguous or fail
 	}
 });
 
+test("name lookup stops before mutation when a DM target opens with an empty channel ID", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.file("cache.json", JSON.stringify({ team_id: "T1", channels: {}, users: { alice: { id: "U1" } } }));
+	f.env.SLACK_USER_TOKEN = "empty-dm-target";
+	const responses: Record<string, unknown> = {
+		"/api/auth.test": { ok: true, ...auth.result },
+		"/api/conversations.open": { ok: true, channel: { id: "" } },
+		"/api/chat.delete": { ok: true },
+	};
+	const fetch = t.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
+	const r = await f.run(["delete", "--channel", "@alice", "--ts", "1"], [], { apiCall: cli.cliApiCall("delete") });
+	assert.equal(r.code, 4, r.stdout + r.stderr);
+	assert.equal(r.stdout, "error=unexpected_response\n");
+	assert.deepEqual(fetch.mock.calls.map(({ arguments: [url] }) => new URL(String(url)).pathname), ["/api/auth.test", "/api/conversations.open"]);
+});
+
 test("mentions in sent text use one scan across headline and detail", async (t) => {
 	const f = fixture(t);
 	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
@@ -240,28 +257,34 @@ test("cache-refresh replaces the saved names using the user credential or the bo
 	}
 });
 
-test("cache-refresh preserves the saved snapshot when a list response is missing its array", async (t) => {
+test("cache-refresh preserves the saved snapshot when a list response is malformed", async (t) => {
 	const f = fixture(t);
 	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "snapshot.json" } } }));
-	const original = '{"team_id":"T1","channels":{},"users":{"saved":{"id":"U1"}}}\n';
-	for (const missing of ["members", "channels"]) {
-		const saved = f.file("snapshot.json", original);
-		f.env.SLACK_USER_TOKEN = `refresh-missing-${missing}`;
-		const responses: Record<string, unknown> = {
-			"/api/auth.test": { ok: true, team_id: "T1" },
-			"/api/conversations.list": missing === "channels" ? { ok: true } : { ok: true, channels: [{ name: "news", id: "C1" }] },
-			"/api/users.list": missing === "members" ? {} : { ok: true, members: [] },
-		};
-		const fetch = t.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
-		try {
+	const original = Buffer.from('{"team_id":"T1","channels":{},"users":{"saved":{"id":"U1"}}}\n');
+	const channels = { ok: true, channels: [{ name: "news", id: "C1" }] };
+	for (const [name, channelReply, userReply] of [
+		["missing members array", channels, {}],
+		["missing channels array", { ok: true }, undefined],
+		["channel missing its ID", { ok: true, channels: [{ name: "news" }] }, undefined],
+		["user missing its ID", channels, { ok: true, members: [{ name: "alice" }] }],
+	] as const) {
+		await t.test(name, async (row) => {
+			const saved = f.file("snapshot.json", original.toString());
+			f.env.SLACK_USER_TOKEN = `refresh-${name}`;
+			const responses: Record<string, unknown> = {
+				"/api/auth.test": { ok: true, team_id: "T1" },
+				"/api/conversations.list": channelReply,
+				"/api/users.list": userReply ?? { ok: true, members: [] },
+			};
+			const fetch = row.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
 			const r = await f.run(["cache-refresh"], [], { apiCall: cli.cliApiCall("cache-refresh") });
-			assert.equal(r.code, 4, `missing ${missing}: ${r.stdout}${r.stderr}`);
+			assert.equal(r.code, 4, r.stdout + r.stderr);
 			assert.equal(r.stdout, "error=unexpected_response\n");
-			assert.deepEqual(readFileSync(saved), Buffer.from(original));
+			assert.deepEqual(readFileSync(saved), original);
 			assert.deepEqual(fetch.mock.calls.map(call => new URL(String(call.arguments[0])).pathname), [
-				"/api/auth.test", "/api/conversations.list", ...(missing === "members" ? ["/api/users.list"] : []),
+				"/api/auth.test", "/api/conversations.list", ...(userReply !== undefined ? ["/api/users.list"] : []),
 			]);
-		} finally { fetch.mock.restore(); }
+		});
 	}
 });
 
