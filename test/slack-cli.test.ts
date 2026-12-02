@@ -160,18 +160,53 @@ test("mentions in sent text use one scan across headline and detail", async (t) 
 	assert.equal(limit.stdout, "error=text_too_long\n");
 });
 
-test("mentions degrade to warnings on workspace, lookup or cache write failures", async (t) => {
-	for (const failure of ["workspace", "target workspace", "lookup", "write"]) {
+test("workspace failures stop named targets but only warn for mentions", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.file("cache.json", JSON.stringify({ channels: { named: "C1" }, users: { bob: { id: "U1" } } }));
+	const responses: Record<string, unknown> = {
+		[`/api/${sent.method}`]: { ok: true, ...sent.result },
+		[`/api/${link.method}`]: { ok: true, ...link.result },
+	};
+	for (const [name, channel, authReply, error] of [
+		["named-missing-team", "#named", { ok: true }, "unexpected_response"],
+		["named-empty-team", "#named", { ok: true, team_id: "" }, "unexpected_response"],
+		["named-rejected", "#named", { ok: false, error: "missing_scope" }, "missing_scope"],
+		["mention-missing-team", "C1", { ok: true }, undefined],
+		["mention-rejected", "C1", { ok: false, error: "missing_scope" }, undefined],
+	] as const) {
+		await t.test(name, async (row) => {
+			f.env.SLACK_USER_TOKEN = `workspace-${name}`;
+			const fetch = row.mock.method(globalThis, "fetch", async (url: string) => {
+				const path = new URL(url).pathname;
+				return Response.json(path === "/api/auth.test" ? authReply : responses[path]);
+			});
+			const r = await f.run(["post", "--channel", channel, "--text", "\\@alice @bob"], [], { apiCall: cli.cliApiCall("post") });
+			const paths = fetch.mock.calls.map(({ arguments: [url] }) => new URL(String(url)).pathname);
+			assert.equal(r.code, error === undefined ? 0 : 4, r.stdout + r.stderr);
+			if (error !== undefined) {
+				assert.equal(r.stdout, `error=${error}\n`);
+				assert.deepEqual(paths, ["/api/auth.test"]);
+			} else {
+				assert.deepEqual(paths, ["/api/auth.test", `/api/${sent.method}`, `/api/${link.method}`]);
+				assert.equal(JSON.parse(String(fetch.mock.calls[1].arguments[1]?.body)).text, "@alice @bob");
+				assert.match(r.stderr, /^warning: mention lookup unavailable: /m);
+				assert.match(r.stderr, /^warning: unresolved mention @bob in text$/m);
+			}
+		});
+	}
+});
+
+test("mentions degrade to warnings on lookup or cache write failures", async (t) => {
+	for (const failure of ["lookup", "write"]) {
 		const f = fixture(t);
 		f.env.SLACK_USER_TOKEN = `mention-${failure}`;
 		f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "not-a-dir/cache.json" } } }));
 		f.file("not-a-dir", "file");
 		const denied = new SlackError("missing_scope", "missing_scope");
-		const target = failure === "target workspace";
-		const script: ScriptEntry[] = failure.endsWith("workspace") ? [{ method: "auth.test", error: denied }] : [auth, { method: "users.list", ...(failure === "lookup" ? { error: denied } : { result: { members: [{ id: "U1", name: "bob" }] } }) }];
-		const r = await f.run(["post", "--channel", target ? "#named" : "C1", "--text", "\\@alice @bob"], [...script, ...(target ? [] : [sent, link])]);
-		assert.equal(r.code, target ? 4 : 0, r.stderr);
-		if (target) { assert.equal(r.stdout, "error=missing_scope\n"); continue; }
+		const users: ScriptEntry = { method: "users.list", ...(failure === "lookup" ? { error: denied } : { result: { members: [{ id: "U1", name: "bob" }] } }) };
+		const r = await f.run(["post", "--channel", "C1", "--text", "\\@alice @bob"], [auth, users, sent, link]);
+		assert.equal(r.code, 0, r.stderr);
 		assert.equal(r.calls.at(-2)?.params.text, failure === "write" ? "@alice <@U1>" : "@alice @bob");
 		assert.match(r.stderr, /warning/i);
 		if (failure !== "write") { assert.match(r.stderr, /@bob/); assert.match(r.stderr, /missing_scope/); }
