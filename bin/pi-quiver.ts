@@ -260,6 +260,12 @@ export function cliApiCall(sub: SlackArgs["sub"]): ApiCall {
 			if (requireAck && SLACK_MUTATION_METHODS.has(method) && typeof data?.ok !== "boolean") {
 				throw new SlackError("unexpected_response", `${method} returned no acknowledgement.`);
 			}
+			if (sub === "cache-refresh" && data?.ok !== false) {
+				const list = method === "conversations.list" ? "channels" : method === "users.list" ? "members" : undefined;
+				if (list !== undefined && !Array.isArray(data?.[list])) {
+					throw new SlackError("unexpected_response", `${method} returned no ${list} array.`);
+				}
+			}
 			return data;
 		},
 	});

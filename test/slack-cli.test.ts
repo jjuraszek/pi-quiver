@@ -205,6 +205,31 @@ test("cache-refresh replaces the saved names using the user credential or the bo
 	}
 });
 
+test("cache-refresh preserves the saved snapshot when a list response is missing its array", async (t) => {
+	const f = fixture(t);
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "snapshot.json" } } }));
+	const original = '{"team_id":"T1","channels":{},"users":{"saved":{"id":"U1"}}}\n';
+	for (const missing of ["members", "channels"]) {
+		const saved = f.file("snapshot.json", original);
+		f.env.SLACK_USER_TOKEN = `refresh-missing-${missing}`;
+		const responses: Record<string, unknown> = {
+			"/api/auth.test": { ok: true, team_id: "T1" },
+			"/api/conversations.list": missing === "channels" ? { ok: true } : { ok: true, channels: [{ name: "news", id: "C1" }] },
+			"/api/users.list": missing === "members" ? {} : { ok: true, members: [] },
+		};
+		const fetch = t.mock.method(globalThis, "fetch", async (url: string) => Response.json(responses[new URL(url).pathname]));
+		try {
+			const r = await f.run(["cache-refresh"], [], { apiCall: cli.cliApiCall("cache-refresh") });
+			assert.equal(r.code, 4, `missing ${missing}: ${r.stdout}${r.stderr}`);
+			assert.equal(r.stdout, "error=unexpected_response\n");
+			assert.deepEqual(readFileSync(saved), Buffer.from(original));
+			assert.deepEqual(fetch.mock.calls.map(call => new URL(call.arguments[0]).pathname), [
+				"/api/auth.test", "/api/conversations.list", ...(missing === "members" ? ["/api/users.list"] : []),
+			]);
+		} finally { fetch.mock.restore(); }
+	}
+});
+
 test("download saves the fetched bytes at the printed absolute path without overwriting", async (t) => {
 	const f = fixture(t);
 	const url = "https://files.slack.com/files-pri/T1-F1/data";
