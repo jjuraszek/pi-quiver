@@ -120,6 +120,7 @@ eval/                       # checkout-only prompt replay targets and committed 
 - **Every settings key is registered in `QUIVER_CONFIG_KEYS`** (`lib/settings-core.ts`, re-exported by `lib/extension-config.ts`) or the lint reports it unknown; `test/extension-config.test.ts` pins the registry against each extension's exported default config.
 - **Opt-in extensions check `enabled` per hook and do nothing when off**; `slack` additionally gates registration at `session_start` (zero tools, hooks, or I/O when disabled). Toggling takes effect next session.
 - **`skills/doc-to-md/SKILL.md` is generated** - edit `skills/doc-to-md/SKILL.head.md` or the descriptors, then run `node scripts/gen-skill.mjs`; `test/skill-generation.test.ts` fails on drift.
+- **Keep Slack's pi tools and CLI in sync.** Every `slack_*` tool and parameter has a `pi-quiver slack` command and flag or an intended difference in the [parity table](doc/slack.md#parity-with-the-pi-tools). Change both surfaces, the table and the map in `test/slack-parity.test.ts` in the same commit; the test checks both directions.
 - **A new extension or prompt template** is documented in `README.md` and gets a `CHANGELOG.md` `## Unreleased` bullet in the same commit.
 - **Packaging:** `package.json` `files` ships `extensions`, `prompts`, `lib`, `dist`, `scripts/doc_to_md.py`, `scripts/docx_numbering.py`; `dist/` is built at `prepack` (esbuild, `--packages=external`). `test/packed-install.test.ts` installs the packed tarball and runs the bin. Check with `npm pack --dry-run`.
 

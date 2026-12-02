@@ -3,6 +3,10 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
+## Unreleased
+
+- The Slack CLI adds `update`, `delete`, `pin`, `upload`, `thread`, `search`, `download`, and `cache-refresh`. Channel and user targets accept names as well as IDs. In `post`, `reply`, and `dm` text, `@name` now mentions a matching workspace user; write `\@name` to keep it literal. (#51)
+
 ## v6.18.1 - 2026-12-01
 
 - `slack_thread` shows cached authors as `@Display Name` in compact thread lines. Uncached authors keep their user IDs. (#49)

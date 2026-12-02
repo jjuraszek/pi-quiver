@@ -5,8 +5,8 @@
  * Exit codes: 0 = response received (incl. non-2xx / truncated),
  * 1 = fetch failed (bad URL/protocol, DNS, timeout, write failure),
  * 2 = usage error.
- * `pi-quiver slack` sends Slack mutations.
- * Slack exits: 0 sent, 1 runtime, 2 usage, 3 credential unavailable,
+ * `pi-quiver slack` reads and writes Slack messages and files.
+ * Slack exits: 0 success, 1 runtime, 2 usage, 3 credential unavailable,
  * 4 definitive failure, 5 outcome unknown.
  * `pi-quiver doc-to-md [flags] <path>` runs the same doc-to-md core as the pi
  * extension and prints its handle to stdout.
@@ -23,20 +23,20 @@ import { publicHandle } from "../lib/doc-to-md-handle.ts";
 import { cachedUserNames, refreshCache, resolveChannel, resolveMentions, resolveUser, resolveWorkspace } from "../lib/slack-cache.ts";
 import { pickCacheRefreshIdentity, downloadFile, parseFileRef, defaultDownloadBytes, type DownloadBytes, searchMessages, searchResultText, parsePermalink, readThread, threadResultText, SLACK_TEXT_HARD_LIMIT, MAX_TEXT_LENGTH, assertTextWithinLimit, assertHeadline, defaultApiCall, defaultUploadBytes, discoverRepoRoot, ERROR_HINTS, postMessage, updateMessage, deleteMessage, pinMessage, uploadFile, type MutationResult, resolveCredential, resolveSlackConfig, SlackError, type ApiCall, type UploadBytes } from "../lib/slack-core.ts";
 
-const SLACK_HELP = `pi-quiver slack post --channel <id> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack reply --channel <id> --thread-ts <ts> (--text <t> | --text-file <path>) [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack dm --user <id> (--text <t> | --text-file <path>) [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+const SLACK_HELP = `pi-quiver slack post --channel <id|#name|@name> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack reply --channel <id|#name|@name> --thread-ts <ts> (--text <t> | --text-file <path>) [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack dm --user <id|@name> (--text <t> | --text-file <path>) [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
 pi-quiver slack canvas --id <id> --markdown-file <path> [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack update --channel <id> --ts <ts> [--text <t> | --text-file <path>] [--blocks-file <path>] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack delete --channel <id> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack pin --channel <id> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack upload --channel <id> --path <path> [--filename <name>] [--title <title>] [--thread-ts <ts>] [--initial-comment <text>] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack thread (--channel <id> --ts <ts> | --permalink <url>) [--raw] [--cursor <cursor>] [--token-from-env] [--dry-run]
+pi-quiver slack update --channel <id|#name|@name> --ts <ts> [--text <t> | --text-file <path>] [--blocks-file <path>] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack delete --channel <id|#name|@name> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack pin --channel <id|#name|@name> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack upload --channel <id|#name|@name> --path <path> [--filename <name>] [--title <title>] [--thread-ts <ts>] [--initial-comment <text>] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack thread (--channel <id|#name|@name> --ts <ts> | --permalink <url>) [--raw] [--cursor <cursor>] [--token-from-env] [--dry-run]
 pi-quiver slack search --query <q> [--count <n>] [--page <n>] [--token-from-env] [--dry-run]
 pi-quiver slack download --file <id|link> [--dir <path>] [--token-from-env] [--dry-run]
 pi-quiver slack cache-refresh [--token-from-env] [--dry-run]
-User post text must be a one-line headline; bot post text may be multi-line. Dry-run validates credentials without network calls.
-Exit codes: 0 sent, 1 runtime error, 2 usage, 3 credential unavailable, 4 definitive failure, 5 outcome unknown.`;
+User post text must be a one-line headline; bot post text may be multi-line. Quote channel names in a shell (e.g. '#general'). Update requires text, blocks, or both. Dry-run validates credentials without calling Slack.
+Exit codes: 0 success, 1 runtime error, 2 usage, 3 credential unavailable, 4 definitive failure, 5 outcome unknown.`;
 
 const USAGE =
 	"Usage: pi-quiver fetch <url> [--method GET|HEAD|POST] [--header \"K: V\"]... [--body <str>] [--raw] [--timeout-ms <n>]\n" +

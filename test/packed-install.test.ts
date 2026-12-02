@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { SLACK_COMMANDS } from "../bin/pi-quiver.ts";
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // The one test shape that catches ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING:
@@ -30,16 +32,12 @@ test("packed tarball installs and the bin runs", { timeout: 400_000 }, () => {
 		});
 		assert.strictEqual(help.status, 0, String(help.error ?? help.stderr));
 		assert.strictEqual(help.stderr, "");
-		for (const [subcommand, flags] of [
-			["post", ["--channel", "--text", "--detail", "--detail-file", "--blocks-file", "--no-unfurl", "--as"]],
-			["reply", ["--channel", "--thread-ts", "--text", "--text-file", "--no-unfurl", "--as"]],
-			["dm", ["--user", "--text", "--text-file", "--blocks-file", "--no-unfurl", "--as"]],
-			["canvas", ["--id", "--markdown-file", "--as"]],
-		] as const) {
+		for (const [subcommand, flags] of Object.entries(SLACK_COMMANDS)) {
 			const line = help.stdout.split("\n").find((line) => line.startsWith(`pi-quiver slack ${subcommand} `));
 			assert.ok(line, `help lists ${subcommand}`);
-			for (const flag of [...flags, "--token-from-env", "--dry-run"]) assert.ok(line.split(/[\s[\]()]/).includes(flag), `${subcommand} help lists ${flag}`);
-			assert.strictEqual(line.split(/[\s[\]()]/).includes("--no-unfurl"), subcommand !== "canvas", `${subcommand} help limits --no-unfurl to messages`);
+			assert.deepStrictEqual(new Set(line.match(/--[a-z-]+/g)), new Set(flags), `${subcommand} help matches the parser`);
+			if (flags.includes("--channel")) assert.ok(line.includes("--channel <id|#name|@name>"));
+			if (flags.includes("--user")) assert.ok(line.includes("--user <id|@name>"));
 		}
 		const version = spawnSync(bin, ["--version"], {
 			cwd: workDir, env, encoding: "utf8", shell: process.platform === "win32", timeout: 60_000,

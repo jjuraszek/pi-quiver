@@ -3,9 +3,9 @@
 base: e233470147b263cf311b773621ee0d6565b645a7
 verification: env -u PI_CODING_AGENT_DIR npm run test:all
 checks: commands
-iterations: 7
+iterations: 8
 allowance: 10
-returned: 13 | home | ecc4599c8d31975e2ad6b71c365d9d31d5e8bdc2
+returned: 14 | home | 518d8ce3cc1f9db1f63d48a3339fec234b839d8a
 
 | row | status | attempts | evidence |
 |---|---|---|---|
@@ -22,7 +22,7 @@ returned: 13 | home | ecc4599c8d31975e2ad6b71c365d9d31d5e8bdc2
 | 11 | done | 0 | timeout -k 30 120 node --test test/slack-cli-safety.test.ts; 35 passed, 0 failed |
 | 12 | done | 0 | timeout -k 30 120 node --test test/slack-cli.test.ts; 34 passed, 0 failed |
 | 13 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts; 38 passed, 0 failed |
-| 14 | open | 0 | |
+| 14 | done | 1 | timeout -k 30 180 env npm_config_offline=true node --test test/slack-parity.test.ts test/packed-install.test.ts; 2 passed, 0 failed |
 
 ## Decisions
 
@@ -40,3 +40,4 @@ row 9 done | Slack commands resolve channel and user names with the acting token
 row 12 done | Verified that all twelve Slack commands validate credentials on dry-run without looking up names or sending requests. | Extend the dry-run matrix in test/slack-cli.test.ts for new commands or identity options.
 row 10 done | Slack posts, replies, DMs and edits rewrite matching mentions and send unresolved names literally with a warning. | Pass undefined to resolveMentions in lib/slack-cache.ts to unescape text and report candidates without a workspace lookup.
 row 13 done | New Slack mutations exit 5 without an acknowledgement, while rejections and interrupted reads exit 4. | Use cliApiCall in bin/pi-quiver.ts with a mocked fetch to check HTTP responses against the CLI exit codes.
+row 14 done | Documented all twelve Slack commands, including name lookup, mention rewriting, output formats and retry rules, and checked installed help against the parser. | Extend test/slack-parity.test.ts and the parity table in doc/slack.md when either surface gains a tool, parameter, command or flag.
