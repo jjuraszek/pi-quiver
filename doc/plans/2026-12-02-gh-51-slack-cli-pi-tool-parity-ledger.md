@@ -41,3 +41,4 @@ row 12 done | Verified that all twelve Slack commands validate credentials on dr
 row 10 done | Slack posts, replies, DMs and edits rewrite matching mentions and send unresolved names literally with a warning. | Pass undefined to resolveMentions in lib/slack-cache.ts to unescape text and report candidates without a workspace lookup.
 row 13 done | New Slack mutations exit 5 without an acknowledgement, while rejections and interrupted reads exit 4. | Use cliApiCall in bin/pi-quiver.ts with a mocked fetch to check HTTP responses against the CLI exit codes.
 row 14 done | Documented all twelve Slack commands, including name lookup, mention rewriting, output formats and retry rules, and checked installed help against the parser. | Extend test/slack-parity.test.ts and the parity table in doc/slack.md when either surface gains a tool, parameter, command or flag.
+amended | 1 item(s) | Shared validation of Slack list replies
