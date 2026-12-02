@@ -591,6 +591,18 @@ export interface ThreadResult {
 	messageCount: number;
 }
 
+export function searchResultText(result: Omit<SearchResult, "matches">): string {
+	return `${result.output}\n\ntotal: ${result.total} | page: ${result.page} of ${result.pageCount}`;
+}
+
+export function threadResultText(result: Omit<ThreadResult, "messages">, raw = false): string {
+	if (raw) return result.output;
+	const lines = [result.output, "", `complete: ${result.complete}`];
+	if (!result.complete && result.nextCursor) lines.push(`next_cursor: ${result.nextCursor}`);
+	if (result.caveat) lines.push(result.caveat);
+	return lines.join("\n");
+}
+
 const THREAD_THROTTLE_CAVEAT =
 	"Since 2025-05-29, conversations.replies is rate limited to ~1 request/minute with limit capped at 15 for apps that are neither Marketplace-listed nor classified internal.";
 

@@ -42,11 +42,11 @@ import {
 	type CoreDeps,
 	type MutationResult,
 	type AnnounceResult,
-	type SearchResult,
-	type ThreadResult,
+	searchResultText,
+	threadResultText,
 	type UnresolvedMention,
 } from "../lib/slack-core.ts";
-import { cacheFilePath, cachedUserNames, teamIdFor, resolveChannel, refreshCache, resolveMentions, assertSameTeam, type CacheCtx } from "../lib/slack-cache.ts";
+import { cachedUserNames, resolveWorkspace, resolveChannel, refreshCache, resolveMentions, type CacheCtx } from "../lib/slack-cache.ts";
 
 const SLACK_FORMATTING_GUIDANCE: { rules: string[]; example: string } = {
 	rules: [
@@ -141,26 +141,12 @@ async function resolveCall(
 	repoRoot: string,
 ): Promise<ResolvedCall> {
 	const token = await resolveCredential(identity, cfg, process.env, repoRoot);
-	const teamId = await teamIdFor(token, defaultApiCall, signal);
 	const otherIdentity = identity === "user" ? "bot" : "user";
-	const otherTeamId = await (async () => {
-		if (otherIdentity === "user" && cfg.userTokenCommand) return undefined;
-		try {
-			const otherToken = await resolveCredential(otherIdentity, cfg, process.env, repoRoot);
-			return await teamIdFor(otherToken, defaultApiCall, signal);
-		} catch {
-			// Other identity's token can't be resolved/authenticated - best-effort
-			// cross-check only, never fail the acting identity's call for this.
-			return undefined;
-		}
-	})();
-	if (otherTeamId !== undefined) {
-		assertSameTeam(teamId, otherTeamId);
-	}
-	const filePath = cacheFilePath(cfg, repoRoot, teamId);
-	const cacheCtx: CacheCtx = { apiCall: defaultApiCall, token, filePath, signal };
-	const deps: CoreDeps = { apiCall: defaultApiCall, token, signal };
-	return { token, teamId, filePath, cacheCtx, deps };
+	const workspace = await resolveWorkspace({
+		token, apiCall: defaultApiCall, cfg, repoRoot, signal,
+		otherToken: otherIdentity === "user" && cfg.userTokenCommand ? undefined : () => resolveCredential(otherIdentity, cfg, process.env, repoRoot),
+	});
+	return { token, ...workspace, deps: { apiCall: defaultApiCall, token, signal } };
 }
 
 /**
@@ -219,18 +205,6 @@ function mentionAwareResult(
 		content: [{ type: "text" as const, text: suffix ? `${channelLine(result)} | ${suffix}` : channelLine(result) }],
 		details: { ...result, ...(mentions.unresolved.length > 0 ? { unresolvedMentions: mentions.unresolved } : {}) },
 	};
-}
-
-export function searchResultText(result: Omit<SearchResult, "matches">): string {
-	return `${result.output}\n\ntotal: ${result.total} | page: ${result.page} of ${result.pageCount}`;
-}
-
-export function threadResultText(result: Omit<ThreadResult, "messages">, raw = false): string {
-	if (raw) return result.output;
-	const lines = [result.output, "", `complete: ${result.complete}`];
-	if (!result.complete && result.nextCursor) lines.push(`next_cursor: ${result.nextCursor}`);
-	if (result.caveat) lines.push(result.caveat);
-	return lines.join("\n");
 }
 
 function oneLine(theme: Theme, name: string, arg: string): Text {

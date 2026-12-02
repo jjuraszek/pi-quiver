@@ -22,6 +22,8 @@ import {
 	type SlackConfig,
 	type SearchResult,
 	type ThreadResult,
+	threadResultText,
+	searchResultText,
 } from "../lib/slack-core.ts";
 
 function withSettings(
@@ -869,8 +871,6 @@ import slackExtension, {
 	channelLine,
 	renderToolResult,
 	pickCacheRefreshIdentity,
-	searchResultText,
-	threadResultText,
 } from "../extensions/slack.ts";
 
 const EXPECTED_TOOL_NAMES = [

@@ -79,6 +79,25 @@ export function assertSameTeam(a: string | undefined, b: string | undefined): vo
 	}
 }
 
+export async function resolveWorkspace({ token, apiCall, cfg, repoRoot, signal, otherToken, dirs }: {
+	token: string; apiCall: ApiCall; cfg: SlackConfig; repoRoot: string; signal?: AbortSignal;
+	otherToken?: () => Promise<string | undefined>; dirs?: Parameters<typeof cacheFilePath>[3];
+}) {
+	const teamId = await teamIdFor(token, apiCall, signal);
+	if (otherToken) {
+		let otherTeamId: string | undefined;
+		try {
+			const credential = await otherToken();
+			if (credential) otherTeamId = await teamIdFor(credential, apiCall, signal);
+		} catch {
+			// Only an authenticated second identity can establish a workspace mismatch.
+		}
+		assertSameTeam(teamId, otherTeamId);
+	}
+	const filePath = cacheFilePath(cfg, repoRoot, teamId, dirs);
+	return { filePath, teamId, cacheCtx: { token, apiCall, filePath, signal } };
+}
+
 function readCacheFile(filePath: string): SlackCacheFile | undefined {
 	try {
 		return JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;

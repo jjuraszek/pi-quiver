@@ -9,6 +9,7 @@ import {
 	userCacheDir,
 	cacheFilePath,
 	teamIdFor,
+	resolveWorkspace,
 	resolveChannel,
 	resolveUser,
 	resolveMentions,
@@ -51,6 +52,21 @@ function writeCacheFile(path: string, data: SlackCacheFile): void {
 	mkdirSync(join(path, ".."), { recursive: true });
 	writeFileSync(path, JSON.stringify(data, null, 2));
 }
+
+test("resolveWorkspace rejects an authenticated mismatch but ignores an unavailable second identity", async () => {
+	for (const mode of ["mismatch", "missing", "invalid"]) {
+		const { apiCall, calls } = scriptedApiCall([
+			{ method: "auth.test", result: { team_id: "T1" } },
+			{ method: "auth.test", ...(mode === "invalid" ? { error: new SlackError("invalid_auth", "invalid") } : { result: { team_id: "T2" } }) },
+		]);
+		const work = resolveWorkspace({ token: `acting-${mode}`, apiCall, cfg: DEFAULT_SLACK_CONFIG, repoRoot: "/repo",
+			otherToken: async () => { if (mode === "missing") throw new Error("missing"); return `other-${mode}`; },
+		});
+		if (mode === "mismatch") await assert.rejects(work, { code: "team_mismatch" });
+		else assert.equal((await work).teamId, "T1");
+		assert.equal(calls.length, mode === "missing" ? 1 : 2);
+	}
+});
 
 // --- 1: cacheFilePath ---
 

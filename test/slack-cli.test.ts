@@ -90,6 +90,68 @@ const post = ["post", "--channel", "C123456", "--text", "hello"];
 const sent = { method: "chat.postMessage", result: { ts: "100.1" } };
 const link = { method: "chat.getPermalink", result: { permalink: "https://example.test/p/1001" } };
 
+test("search sends Slack's query unchanged and adds the page trailer after the size check", async (t) => {
+	const f = fixture(t);
+	f.env.SLACK_USER_TOKEN = "search-reader";
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.file("cache.json", JSON.stringify({ team_id: "T1", users: { alice: { id: "U1", display_name: "Alice" } } }));
+	const query = "from:@alice in:#general";
+	const prefix = "U1 | #general | 1 | link | @Alice ";
+	const body = "s".repeat(32000 - prefix.length);
+	for (const paged of [false, true]) {
+		const page = paged ? 2 : 1;
+		const matches = [{ user: "U1", channel: { name: "general" }, ts: "1", permalink: "link", text: `<@U1> ${body}` }];
+		const r = await f.run(["search", "--query", query, ...(paged ? ["--count", "200", "--page", "2"] : [])], [
+			...(paged ? [] : [{ method: "auth.test", result: { team_id: "T1" } }]),
+			{ method: "search.messages", result: { messages: { matches, paging: { total: 40, page, pages: 2 } } } },
+		]);
+		assert.equal(r.code, 0, r.stderr);
+		assert.equal(r.stdout, `${prefix}${body}\n\ntotal: 40 | page: ${page} of 2\n`);
+		assert.deepEqual(r.calls.at(-1)?.params, { query, count: paged ? 100 : 20, ...(paged ? { page } : {}) });
+		assert.ok(r.calls.every(c => c.token === f.env.SLACK_USER_TOKEN));
+	}
+});
+
+test("thread prints compact or raw messages and resumes from the reported cursor", async (t) => {
+	const f = fixture(t);
+	f.env.SLACK_USER_TOKEN = "thread-reader";
+	f.file(".pi/settings.json", JSON.stringify({ quiver: { slack: { cachePath: "cache.json" } } }));
+	f.file("cache.json", JSON.stringify({ team_id: "T1", users: { alice: { id: "U1", display_name: "Alice" } } }));
+	const target = ["thread", "--channel", "C1", "--ts", "1.000001"];
+	const method = "conversations.replies";
+	const msg = { user: "U1", ts: "1", text: "hello" };
+	for (const raw of [false, true]) {
+		const script: ScriptEntry[] = raw ? [] : [{ method: "auth.test", result: { team_id: "T1" } }];
+		for (let i = 1; i <= 50; i++) script.push({ method, result: { messages: [msg], has_more: true, response_metadata: { next_cursor: `p${i}` } } });
+		const args = raw ? [...target, "--raw"] : target;
+		const r = await f.run(args, script);
+		assert.equal(r.code, 0, r.stderr);
+		assert.ok(r.calls.every(c => c.token === f.env.SLACK_USER_TOKEN));
+		assert.equal(raw ? r.stderr : r.stdout.slice(r.stdout.indexOf("complete:")), "complete: false\nnext_cursor: p50\n");
+		if (raw) assert.deepEqual(JSON.parse(r.stdout), Array(50).fill(msg));
+		else assert.equal(r.stdout.split("\n\n")[0], Array(50).fill("@Alice | 1 | hello").join("\n"));
+		const resume = await f.run([...args, "--permalink", "https://example.test/archives/C2/p2000002", "--cursor", "p50"], [{ method, result: { messages: [msg] } }]);
+		assert.equal(resume.code, 0);
+		assert.deepEqual(resume.calls[0].params, { channel: "C2", ts: "2.000002", cursor: "p50" });
+		assert.equal(raw ? resume.stderr : resume.stdout, raw ? "complete: true\n" : "@Alice | 1 | hello\n\ncomplete: true\n");
+	}
+	const prefix = "@Alice | 1 | ";
+	for (const [size, raw] of [[32000, false], [32001, false], [32001, true]] as const) {
+		const text = "x".repeat(size - prefix.length);
+		const message = { ...msg, text };
+		const r = await f.run([...target, ...(raw ? ["--raw"] : [])], [{ method, result: { messages: [message] } }]);
+		assert.equal(r.code, 0, r.stderr);
+		if (size === 32000) assert.equal(r.stdout, `${prefix}${text}\n\ncomplete: true\n`);
+		else {
+			const path = /\[truncated - full output written to (.+)\]/.exec(r.stdout)?.[1];
+			assert.ok(path);
+			t.after(() => rmSync(path, { force: true }));
+			assert.equal(readFileSync(path, "utf8"), raw ? JSON.stringify([message], null, 2) : prefix + text);
+			assert.ok(r.stdout.length < size);
+		}
+	}
+});
+
 test("update sends only the supplied content and prints the edited message permalink", async (t) => {
 	const f = fixture(t);
 	const text = "replacement\nsecond line";

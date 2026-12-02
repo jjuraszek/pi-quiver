@@ -20,7 +20,8 @@ import { fileURLToPath } from "node:url";
 import { fetchUrl, type FetchOptions } from "../lib/fetch-core.ts";
 import { DOC_TO_MD_OPTIONS, type DocToMdDetails, type PerCallInput, type Tunables, UsageError, coerceDocToMdSettings, convertDocument, exitOnSignalKillingChildren, inspectDocument, renderHelp, resolveOptions } from "../lib/doc-to-md-core.ts";
 import { publicHandle } from "../lib/doc-to-md-handle.ts";
-import { SLACK_TEXT_HARD_LIMIT, MAX_TEXT_LENGTH, assertTextWithinLimit, assertHeadline, defaultApiCall, defaultUploadBytes, discoverRepoRoot, ERROR_HINTS, postMessage, updateMessage, deleteMessage, pinMessage, uploadFile, type MutationResult, resolveCredential, resolveSlackConfig, SlackError, type ApiCall, type UploadBytes } from "../lib/slack-core.ts";
+import { cachedUserNames, resolveWorkspace } from "../lib/slack-cache.ts";
+import { searchMessages, searchResultText, parsePermalink, readThread, threadResultText, SLACK_TEXT_HARD_LIMIT, MAX_TEXT_LENGTH, assertTextWithinLimit, assertHeadline, defaultApiCall, defaultUploadBytes, discoverRepoRoot, ERROR_HINTS, postMessage, updateMessage, deleteMessage, pinMessage, uploadFile, type MutationResult, resolveCredential, resolveSlackConfig, SlackError, type ApiCall, type UploadBytes } from "../lib/slack-core.ts";
 
 const SLACK_HELP = `pi-quiver slack post --channel <id> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
 pi-quiver slack reply --channel <id> --thread-ts <ts> (--text <t> | --text-file <path>) [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
@@ -30,6 +31,8 @@ pi-quiver slack update --channel <id> --ts <ts> [--text <t> | --text-file <path>
 pi-quiver slack delete --channel <id> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
 pi-quiver slack pin --channel <id> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
 pi-quiver slack upload --channel <id> --path <path> [--filename <name>] [--title <title>] [--thread-ts <ts>] [--initial-comment <text>] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack thread (--channel <id> --ts <ts> | --permalink <url>) [--raw] [--cursor <cursor>] [--token-from-env] [--dry-run]
+pi-quiver slack search --query <q> [--count <n>] [--page <n>] [--token-from-env] [--dry-run]
 User post text must be a one-line headline; bot post text may be multi-line. Dry-run validates credentials without network calls.
 Exit codes: 0 sent, 1 runtime error, 2 usage, 3 credential unavailable, 4 definitive failure, 5 outcome unknown.`;
 
@@ -37,8 +40,11 @@ const USAGE =
 	"Usage: pi-quiver fetch <url> [--method GET|HEAD|POST] [--header \"K: V\"]... [--body <str>] [--raw] [--timeout-ms <n>]\n" +
 	"       pi-quiver doc-to-md [--json] [--info] [--page-images] [--words] [--pages <spec>] [--output-dir <dir>] [--overwrite] [--ocr] [--ocr-mode textless|all] [tunable flags] <path>   (--help for all flags)\n" + SLACK_HELP;
 
-const commonFlags = ["--as", "--token-from-env", "--dry-run"];
+const readFlags = ["--token-from-env", "--dry-run"];
+const commonFlags = ["--as", ...readFlags];
 export const SLACK_COMMANDS = {
+	search: ["--query", "--count", "--page", ...readFlags],
+	thread: ["--channel", "--ts", "--permalink", "--cursor", "--raw", ...readFlags],
 	post: ["--channel", "--text", "--detail", "--detail-file", "--blocks-file", "--no-unfurl", ...commonFlags],
 	reply: ["--channel", "--thread-ts", "--text", "--text-file", "--no-unfurl", ...commonFlags],
 	dm: ["--user", "--text", "--text-file", "--blocks-file", "--no-unfurl", ...commonFlags],
@@ -56,6 +62,12 @@ type SlackArgs = {
 	cmd: "slack";
 	sub: keyof typeof SLACK_COMMANDS;
 	ts?: string;
+	query?: string;
+	count?: number;
+	page?: number;
+	permalink?: string;
+	cursor?: string;
+	raw?: boolean;
 	path?: string;
 	filename?: string;
 	title?: string;
@@ -90,7 +102,7 @@ function parseSlack(rest: string[]): ParsedArgs {
 	if (!Object.hasOwn(SLACK_COMMANDS, rest[0])) return { ok: false, error: `unknown Slack command: ${rest[0] ?? "(none)"}` };
 	const sub = rest[0] as keyof typeof SLACK_COMMANDS;
 	const allowed = SLACK_COMMANDS[sub];
-	const booleans: { noUnfurl?: boolean; tokenFromEnv?: boolean; dryRun?: boolean } = {};
+	const booleans: { raw?: boolean; noUnfurl?: boolean; tokenFromEnv?: boolean; dryRun?: boolean } = {};
 	const values: Record<string, string> = {};
 	for (let i = 1; i < rest.length; i++) {
 		const flag = rest[i];
@@ -98,6 +110,7 @@ function parseSlack(rest: string[]): ParsedArgs {
 		const key = flag.slice(2);
 		if (flag === "--token-from-env") { booleans.tokenFromEnv = true; continue; }
 		if (flag === "--dry-run") { booleans.dryRun = true; continue; }
+		if (flag === "--raw") { booleans.raw = true; continue; }
 		if (flag === "--no-unfurl") { booleans.noUnfurl = true; continue; }
 		const value = rest[++i];
 		if (value === undefined || value.startsWith("--")) return { ok: false, error: `${flag} requires a value` };
@@ -109,15 +122,23 @@ function parseSlack(rest: string[]): ParsedArgs {
 	}
 	const required = {
 		post: ["channel", "text"], reply: ["channel", "thread-ts"], dm: ["user"], canvas: ["id", "markdown-file"],
+		search: ["query"],
+		thread: values.permalink === undefined ? ["channel", "ts"] : ["permalink"],
 		update: ["channel", "ts"], delete: ["channel", "ts"], pin: ["channel", "ts"], upload: ["channel", "path"],
 	}[sub];
 	if (sub === "update" && ["text", "text-file", "blocks-file"].every(k => values[k] === undefined)) return { ok: false, error: "missing --text, --text-file or --blocks-file" };
 	for (const key of required) if (values[key] === undefined || (key !== "text" && !values[key])) return { ok: false, error: `missing --${key}` };
 	if ((sub === "reply" || sub === "dm") && values.text === undefined && values["text-file"] === undefined) return { ok: false, error: "missing --text or --text-file" };
-	if (values.channel !== undefined && !/^[CDG][A-Z0-9]+$/.test(values.channel)) return { ok: false, error: "--channel requires a raw channel ID" };
+	if (values.permalink === undefined && values.channel !== undefined && !/^[CDG][A-Z0-9]+$/.test(values.channel)) return { ok: false, error: "--channel requires a raw channel ID" };
 	if (values.user !== undefined && !/^U[A-Z0-9]+$/.test(values.user)) return { ok: false, error: "--user requires a raw user ID" };
 	const result: SlackArgs = { ok: true, cmd: "slack", sub, as: values.as === "bot" ? "bot" : "user", ...booleans };
 	for (const [key, value] of Object.entries(values)) {
+		if (key === "count" || key === "page") {
+			const n = Number(value);
+			if (!value.trim() || !Number.isInteger(n) || (key === "page" && n < 1)) return { ok: false, error: `invalid --${key}: ${value}` };
+			result[key] = n;
+			continue;
+		}
 		Object.assign(result, { [key.replace(/-([a-z])/g, (_match, c: string) => c.toUpperCase())]: value });
 	}
 	return result;
@@ -262,6 +283,7 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			try { upload = { bytes: readFileSync(path), filename: parsed.filename ?? basename(path) }; }
 			catch { throw new Error(`cannot read file: ${parsed.path}`); }
 		}
+		if (parsed.permalink !== undefined && !parsePermalink(parsed.permalink)) throw new Error("invalid --permalink");
 		if (parsed.textFile !== undefined) text = read(parsed.textFile);
 		if (parsed.detailFile !== undefined) detail = read(parsed.detailFile);
 		if (parsed.markdownFile !== undefined) markdown = read(parsed.markdownFile);
@@ -294,12 +316,13 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 	const flushWarnings = (): void => { for (const warning of warnings.splice(0)) stderr(`${warning}\n`); };
 	try {
 		const cfg = resolveSlackConfig(deps.cwd, deps.env, (message) => warnings.push(message), cliAgentDir(deps.env));
+		let repoRoot: string | undefined;
 		if (parsed.tokenFromEnv) {
 			const key = parsed.as === "user" ? cfg.userTokenEnv : cfg.botTokenEnv;
 			token = deps.env[key];
 			if (!token) throw new SlackError("missing_token", `No Slack ${parsed.as} token in process environment key ${key}`);
 		} else {
-			const repoRoot = discoverRepoRoot(deps.cwd);
+			repoRoot = discoverRepoRoot(deps.cwd);
 			token = await resolveCredential(parsed.as, cfg, deps.env, repoRoot);
 		}
 		flushWarnings();
@@ -312,6 +335,10 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 			stdout(`canvas=${parsed.id}\n`);
 			return 0;
 		}
+		const workspace = parsed.sub === "search" || (parsed.sub === "thread" && !parsed.raw) ? await resolveWorkspace({
+			token, apiCall: trackedApiCall, cfg, repoRoot: repoRoot ?? discoverRepoRoot(deps.cwd),
+			dirs: { platform: process.platform, env: deps.env, home: deps.env.HOME ?? deps.env.USERPROFILE ?? homedir() },
+		}) : undefined;
 		let channel = parsed.channel;
 		if (parsed.sub === "dm") {
 			const opened = await trackedApiCall("conversations.open", token, { users: parsed.user }, { retry: true });
@@ -321,6 +348,22 @@ export async function runSlack(parsed: Extract<ParsedArgs, { ok: true; cmd: "sla
 		}
 		const unfurl = parsed.noUnfurl ? { unfurl_links: false, unfurl_media: false } : {};
 		const coreDeps = { apiCall: trackedApiCall, uploadBytes: deps.uploadBytes, token, identity: parsed.as, thresholdChars: cfg.uploadThresholdChars };
+		if (parsed.sub === "thread" || parsed.sub === "search") {
+			const readDeps = { ...coreDeps, userNames: workspace && cachedUserNames(workspace.filePath, workspace.teamId) };
+			if (parsed.sub === "search") {
+				const result = await searchMessages({ query: parsed.query!, count: parsed.count, page: parsed.page }, readDeps);
+				stdout(`${searchResultText(result)}\n`);
+				return 0;
+			}
+			const thread = await readThread({ channel, ts: parsed.ts, permalink: parsed.permalink, cursor: parsed.cursor, raw: parsed.raw }, readDeps);
+			stdout(`${threadResultText(thread, parsed.raw)}\n`);
+			if (parsed.raw) {
+				stderr(`complete: ${thread.complete}\n`);
+				if (thread.nextCursor) stderr(`next_cursor: ${thread.nextCursor}\n`);
+				if (thread.caveat) stderr(`${thread.caveat}\n`);
+			}
+			return 0;
+		}
 		let result: MutationResult & { fileId?: string };
 		if (upload) {
 			result = await uploadFile({ ...upload, channel: channel!, title: parsed.title, thread_ts: parsed.threadTs, initial_comment: parsed.initialComment }, coreDeps);
