@@ -248,6 +248,23 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
 	return { ok: true, cmd: "fetch", opts };
 }
 
+export function cliApiCall(sub: SlackArgs["sub"]): ApiCall {
+	const requireAck = ["update", "delete", "pin", "upload"].includes(sub);
+	return (method, token, params, opts) => defaultApiCall(method, token, params, {
+		...opts,
+		async readBody(response) {
+			const body = await response.text().catch(() => {
+				throw new SlackError("transport", `Slack API response to ${method} was interrupted.`);
+			});
+			const data = JSON.parse(body);
+			if (requireAck && SLACK_MUTATION_METHODS.has(method) && typeof data?.ok !== "boolean") {
+				throw new SlackError("unexpected_response", `${method} returned no acknowledgement.`);
+			}
+			return data;
+		},
+	});
+}
+
 function slackFailureCode(err: unknown, mutationStarted: boolean, method: string | undefined): number {
 	if (err instanceof SlackError) {
 		if (err.code === "missing_token" || err.code === "credential_command_failed") return 3;
@@ -497,7 +514,7 @@ async function main(): Promise<number> {
 		catch (err) { process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`); return 1; }
 	}
 	if (parsed.cmd === "slack") return runSlack(parsed, {
-		env: process.env, cwd: process.cwd(), apiCall: defaultApiCall, uploadBytes: defaultUploadBytes, downloadBytes: defaultDownloadBytes,
+		env: process.env, cwd: process.cwd(), apiCall: cliApiCall(parsed.sub), uploadBytes: defaultUploadBytes, downloadBytes: defaultDownloadBytes,
 		stdout: (text) => { process.stdout.write(text); }, stderr: (text) => { process.stderr.write(text); },
 	});
 	if (parsed.cmd === "doc-to-md-help") {

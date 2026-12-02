@@ -3,9 +3,9 @@
 base: e233470147b263cf311b773621ee0d6565b645a7
 verification: env -u PI_CODING_AGENT_DIR npm run test:all
 checks: commands
-iterations: 6
+iterations: 7
 allowance: 10
-returned: 10 | home | 7d4a554b0444a9bc6b8b09d3cf710dff36e5820c
+returned: 13 | home | ecc4599c8d31975e2ad6b71c365d9d31d5e8bdc2
 
 | row | status | attempts | evidence |
 |---|---|---|---|
@@ -21,7 +21,7 @@ returned: 10 | home | 7d4a554b0444a9bc6b8b09d3cf710dff36e5820c
 | 10 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts test/slack-cache.test.ts; 102 passed, 0 failed |
 | 11 | done | 0 | timeout -k 30 120 node --test test/slack-cli-safety.test.ts; 35 passed, 0 failed |
 | 12 | done | 0 | timeout -k 30 120 node --test test/slack-cli.test.ts; 34 passed, 0 failed |
-| 13 | open | 0 | |
+| 13 | done | 1 | timeout -k 30 120 node --test test/slack-cli.test.ts; 38 passed, 0 failed |
 | 14 | open | 0 | |
 
 ## Decisions
@@ -39,3 +39,4 @@ row 11 done | Verified that invalid flags, missing inputs and unreadable files f
 row 9 done | Slack commands resolve channel and user names with the acting token, reuse cached IDs and skip lookup for legacy raw targets. | Reuse the name lookup fixtures in test/slack-cli.test.ts for cache hits, misses and ambiguous users.
 row 12 done | Verified that all twelve Slack commands validate credentials on dry-run without looking up names or sending requests. | Extend the dry-run matrix in test/slack-cli.test.ts for new commands or identity options.
 row 10 done | Slack posts, replies, DMs and edits rewrite matching mentions and send unresolved names literally with a warning. | Pass undefined to resolveMentions in lib/slack-cache.ts to unescape text and report candidates without a workspace lookup.
+row 13 done | New Slack mutations exit 5 without an acknowledgement, while rejections and interrupted reads exit 4. | Use cliApiCall in bin/pi-quiver.ts with a mocked fetch to check HTTP responses against the CLI exit codes.

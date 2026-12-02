@@ -210,7 +210,8 @@ test("download saves the fetched bytes at the printed absolute path without over
 	const url = "https://files.slack.com/files-pri/T1-F1/data";
 	const info = { method: "files.info", result: { file: { name: "data.bin", size: 3, url_private: url } } };
 	const bytes = Buffer.from([0, 0xff, 10]);
-	for (const dir of [undefined, "with spaces", ...(process.platform === "win32" ? [] : ["line\nbreak"]), "taken", "offline"]) {
+	for (const dir of [undefined, "with spaces", ...(process.platform === "win32" ? [] : ["line\nbreak"]), "taken", "offline", "not-a-dir"]) {
+		if (dir === "not-a-dir") f.file(dir, "occupied");
 		if (dir === "taken") {
 			f.file("taken/data.bin", "original");
 			f.file("taken/data-F1.bin", "original");
@@ -225,6 +226,12 @@ test("download saves the fetched bytes at the printed absolute path without over
 				return { contentType: undefined, body: (async function* () { yield bytes; })(), cancel: async () => {} };
 			},
 		});
+		if (dir === "not-a-dir") {
+			assert.equal(fetches, 0);
+			assert.equal(r.code, 4);
+			assert.equal(r.stdout, "error=invalid_dir\n");
+			continue;
+		}
 		assert.equal(fetches, 1);
 		assert.equal(r.calls[0].token, f.env.SLACK_USER_TOKEN);
 		assert.deepEqual(r.calls[0].params, { file: "F1" });
@@ -783,6 +790,44 @@ test("canvas JSON transport, ok:false errors and raw non-JSON mutation responses
 			if (kind === "non-json") assert.match(r.stderr, /Check the channel before retrying\.\n$/);
 		}
 	} finally { globalThis.fetch = original; }
+});
+
+test("exit codes distinguish missing acknowledgements, explicit rejections and dropped bodies", async (t) => {
+	const f = fixture(t);
+	const target = ["--channel", "C1", "--ts", "1"];
+	for (const [command, flags, response, code, stdout] of [
+		["delete", target, Response.json({}), 5, ""],
+		["pin", target, Response.json({}), 5, ""],
+		["update", [...target, "--text", "edit"], Response.json({ ts: "1" }), 5, ""],
+		["update", [...target, "--text", "edit"], Response.json({ ok: false, error: "edit_window_closed" }), 4, "error=edit_window_closed\n"],
+		["pin", target, new Response(null, { status: 503 }), 4, "error=http_503\n"],
+		["delete", target, undefined, 5, ""],
+		["thread", [...target, "--raw"], undefined, 4, "error=transport\n"],
+		["search", ["--query", "test"], undefined, 4, "error=transport\n"],
+		["download", ["--file", "F1"], undefined, 4, "error=transport\n"],
+		["cache-refresh", [], undefined, 4, "error=transport\n"],
+	] as const) {
+		const fetch = t.mock.method(globalThis, "fetch", async () => response ?? new Response({
+			async *[Symbol.asyncIterator]() { throw new Error("connection lost after headers"); },
+		}));
+		const r = await f.run([command, ...flags], [], { apiCall: cli.cliApiCall(command) });
+		fetch.mock.restore();
+		assert.equal(r.code, code, `${command}: ${r.stderr}`);
+		assert.equal(r.stdout, stdout);
+	}
+});
+
+test("exit codes preserve acknowledged mutations when a permalink lookup fails", async (t) => {
+	const f = fixture(t);
+	for (const command of ["update", "pin"]) {
+		const r = await f.run([command, "--channel", "C1", "--ts", "1", ...(command === "update" ? ["--text", "x"] : [])], [
+			{ method: command === "update" ? "chat.update" : "pins.add", result: { ts: "1" } },
+			{ method: link.method, error: new SlackError("transport", "synthetic-user") },
+		]);
+		assert.equal(r.code, 0);
+		assert.equal(r.stdout, "ts=1\n");
+		assert.match(r.stderr, /permalink.*<redacted>/);
+	}
 });
 
 test("settings lint warnings remain nonfatal and are buffered for token redaction", async (t) => {

@@ -309,6 +309,7 @@ export const MAX_RETRY_AFTER_MS = 30_000;
 const RETRY_AFTER_DEFAULT_S = 2;
 
 export interface ApiOpts {
+	readBody?: (response: Response) => Promise<Record<string, unknown>>;
 	retry?: boolean;
 	signal?: AbortSignal;
 }
@@ -453,7 +454,7 @@ export function makeApiCall(
 		if (!res.ok) {
 			throw new SlackError(`http_${res.status}`, `Slack API ${method} returned HTTP ${res.status}.`);
 		}
-		const data = (await res.json()) as Record<string, unknown>;
+		const data = opts.readBody ? await opts.readBody(res) : (await res.json()) as Record<string, unknown>;
 		if (data.ok === false) throw mapSlackApiError(data);
 		return data;
 	}
