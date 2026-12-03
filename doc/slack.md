@@ -23,10 +23,18 @@ Claude Code, CI, and scripts use the shared Slack core through these forms:
 ```text
 pi-quiver slack --help
 pi-quiver --version
-pi-quiver slack post --channel <id> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack reply --channel <id> --thread-ts <ts> (--text <t> | --text-file <path>) [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
-pi-quiver slack dm --user <id> (--text <t> | --text-file <path>) [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack post --channel <id|#name|@name> --text <text> [--detail <text> | --detail-file <path>] [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack reply --channel <id|#name|@name> --thread-ts <ts> (--text <t> | --text-file <path>) [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack dm --user <id|@name> (--text <t> | --text-file <path>) [--blocks-file <path>] [--no-unfurl] [--as user|bot] [--token-from-env] [--dry-run]
 pi-quiver slack canvas --id <id> --markdown-file <path> [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack update --channel <id|#name|@name> --ts <ts> [--text <t> | --text-file <path>] [--blocks-file <path>] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack delete --channel <id|#name|@name> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack pin --channel <id|#name|@name> --ts <ts> [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack upload --channel <id|#name|@name> --path <path> [--filename <name>] [--title <title>] [--thread-ts <ts>] [--initial-comment <text>] [--as user|bot] [--token-from-env] [--dry-run]
+pi-quiver slack thread (--channel <id|#name|@name> --ts <ts> | --permalink <url>) [--raw] [--cursor <cursor>] [--token-from-env] [--dry-run]
+pi-quiver slack search --query <q> [--count <n>] [--page <n>] [--token-from-env] [--dry-run]
+pi-quiver slack download --file <id|link> [--dir <path>] [--token-from-env] [--dry-run]
+pi-quiver slack cache-refresh [--token-from-env] [--dry-run]
 ```
 
 Help and version exit 0 without reading settings or credentials or making a
@@ -34,26 +42,38 @@ network call. Version prints the package version.
 
 | Flag | Commands | Contract |
 |---|---|---|
-| `--channel <id>` | post, reply | Required raw channel ID (`C...`, `D...`, `G...`) |
-| `--text <text>` | post, reply, dm | Required single-line headline for user post; bot post accepts multi-line text; inline body for reply/dm |
+| `--channel <target>` | post, reply, update, delete, pin, upload, thread | Channel ID, `'#name'`, user ID or `@name`; not needed with a thread permalink |
+| `--text <text>` | post, reply, dm, update | Single-line headline for user post; bot posts, replies, DMs and edits accept multi-line text |
 | `--detail <text>` | post | Inline announcement detail; exclusive with `--detail-file` |
 | `--detail-file <path>` | post | Read announcement detail from a file |
-| `--blocks-file <path>` | post, dm | JSON array of Block Kit blocks, not an object wrapper |
-| `--thread-ts <ts>` | reply | Required existing thread timestamp |
-| `--text-file <path>` | reply, dm | Body from a file; exactly one of this or `--text` |
-| `--user <id>` | dm | Required raw user ID (`U...`); opens or targets that identity's DM |
+| `--blocks-file <path>` | post, dm, update | JSON array of Block Kit blocks, not an object wrapper |
+| `--thread-ts <ts>` | reply, upload | Existing thread timestamp; required for reply, optional for upload |
+| `--text-file <path>` | reply, dm, update | Read the body from a file instead of `--text` |
+| `--user <target>` | dm | Required user ID or `@name`; opens that user's DM |
+| `--ts <ts>` | update, delete, pin, thread | Message timestamp; for thread, use the parent timestamp |
+| `--path <path>` | upload | Read this file as bytes; relative paths start at the invocation directory |
+| `--filename <name>` | upload | File name in Slack; defaults to the basename of `--path` |
+| `--title <title>`, `--initial-comment <text>` | upload | Optional display title and accompanying message |
+| `--permalink <url>` | thread | Slack message link; takes precedence over `--channel` and `--ts` |
+| `--cursor <cursor>`, `--raw` | thread | Resume from a printed `next_cursor`; select raw JSON instead of compact lines |
+| `--query <q>` | search | Required Slack search expression; names inside it pass through unchanged |
+| `--count <n>`, `--page <n>` | search | Integer page size (default 20, clamped to 1..100) and page number (starts at 1) |
+| `--file <id or link>`, `--dir <path>` | download | Required Slack file ID or link; save into the named directory or a fresh temp directory without overwriting |
 | `--id <id>` | canvas | Required existing canvas ID |
 | `--markdown-file <path>` | canvas | Required file containing the full replacement document |
-| `--as user\|bot` | all four | Acting identity; defaults to `user` |
+| `--as user\|bot` | post, reply, dm, canvas, update, delete, pin, upload | Acting identity; defaults to `user` |
 | `--no-unfurl` | post, reply, dm | Disable both link and media unfurls; rejected on canvas |
-| `--token-from-env` | all four | Use only the requested identity's configured process-env token key |
-| `--dry-run` | all four | Validate local inputs and resolve credentials without network calls |
+| `--token-from-env` | all commands | Use only the requested identity's configured process-env token key |
+| `--dry-run` | all commands | Validate local inputs and resolve credentials without network calls |
 
-`--no-unfurl`, `--token-from-env`, and `--dry-run` take no value; extra
+`--raw`, `--no-unfurl`, `--token-from-env`, and `--dry-run` take no value; extra
 values after them are usage errors.
 
-There is no channel/user alias lookup, cache refresh, or `@mention`
-rewriting. Text is sent as given; use raw IDs instead of `#name` or `@name`.
+Quote channel names in the shell: `--channel '#general'`. Lookup uses the saved workspace names first, then scans Slack with the acting token and saves the hit. Missing or ambiguous targets and Slack, HTTP or network errors during target lookup exit 4 without sending. If the lookup returns a success status but the body is not JSON (for example, HTTP 200 with an HTML page), the CLI exits 1 with empty stdout and sends nothing. A user target opens a DM with that token; use the DM's `D...` ID and the same `--as` for a follow-up `update`, `delete` or `pin`. Addressing the same user under the other identity opens a different conversation. Only the identity that posted a message can edit or delete it.
+
+In post headlines and detail, replies, DMs and edits, a unique `@name` becomes a Slack mention. Use `\@name` for literal text. `@here`, `@channel` and `@everyone` pass through as typed. A missing or ambiguous mention or a lookup failure leaves the name literal and warns on stderr without stopping the send. Block Kit blocks, upload comments and canvas markdown are not rewritten. `--dry-run` never looks up targets or mentions.
+
+An `update` requires text, blocks, or both. Text may span lines for either identity, up to 4000 UTF-16 code units; the one-line headline rule applies only at post time.
 Message text and markdown come only from named flags or `--*-file` paths.
 Piped stdin is ignored: it never substitutes for a missing `--text`, and
 when both are supplied the named `--text` wins.
@@ -91,10 +111,10 @@ upload threshold, and credential-command settings still apply. A configured
 (default 10 seconds), never falling back on failure. Otherwise the
 [token ladder](#tokens) is process env, repo `.env`, primary checkout `.env`,
 then user-level `.env`. Bot always uses that ladder, never the command;
-identities never fall back to one another.
+a request for a specific identity never falls back to the other. `search`, `thread` and `download` always use the user token. `cache-refresh` chooses user when configured and bot otherwise; with `--token-from-env` it chooses the user env key when set, then the bot key.
 
 `--token-from-env` resolves settings and environment overrides as usual to
-select `userTokenEnv` or `botTokenEnv`, then reads only that process-env key.
+select `userTokenEnv` or `botTokenEnv`. For a command with a fixed or requested identity it reads only that process-env key.
 Missing or empty means exit 3, even if the opposite identity, a credential
 command, or a `.env` file could supply a token. This path runs no credential
 command, repo discovery for credentials, or `.env` lookup. Normal invocations
@@ -115,8 +135,7 @@ authentication, IDs, blocks, or scopes.
 
 ### Results and retry safety
 
-Stdout is one line of space-separated `key=value` tokens. Parse fields by
-presence: absent values are omitted, not printed as empty assignments.
+Except for `search` and `thread`, success prints one line of `key=value` fields. Absent fields are omitted. `download` puts `path=` last: read to the end of the line, including spaces. If the value starts with `"`, decode it with `JSON.parse`; paths with a control character or an initial `"` use that encoding.
 
 | Result | Example stdout |
 |---|---|
@@ -124,6 +143,13 @@ presence: absent values are omitted, not printed as empty assignments.
 | Announcement | `ts=100.1 permalink=https://example.test/p/1001 detail_ts=100.2` |
 | Oversized reply delivered as an upload | `ts=100.1 detail_ts=100.2` |
 | Canvas replacement | `canvas=F123456` |
+| Update or pin | `ts=100.1 permalink=https://example.test/p/1001` |
+| Delete | `ts=100.1` |
+| Upload | `file=F123456 permalink=https://example.test/files/F123456` (just `file=F123456` and a warning if no permalink) |
+| Download | `file=F123456 size=12 path=/tmp/slack/report notes.txt` |
+| Cache refresh | `channels=4 users=9 emails=8` |
+
+`search` prints compact matches, ending with `total: <n> | page: <p> of <pages>`. `thread` prints one line per message, then `complete: true` or `complete: false` for a capped read, with a `next_cursor:` if Slack returned a cursor to resume from. Resume from a reported cursor with `--cursor`. If Slack throttles the first request, the read reports `complete: false` and echoes any supplied `--cursor` as `next_cursor:`. Retry with that cursor, or without `--cursor` if you did not supply one. `--raw` prints a JSON array instead; completion, cursor and throttle caveats go to stderr. Search and thread bodies over 32 KB or 1000 lines spill to a temp file; stdout shows its path and a preview.
 
 On upload fallback, `detail_ts` is the `Detail attached.` intro reply's
 timestamp, not an uploaded file ID. For an uploaded reply, `ts` is the
@@ -134,12 +160,12 @@ to stderr and are nonfatal.
 
 | Exit | Meaning | Stdout |
 |---|---|---|
-| 0 | Sent, or dry-run validation and credential resolution succeeded; help/version also succeed | Result line for sends; empty for dry-run (or help/version output) |
-| 1 | Runtime error before a mutating request, such as an unreadable `.env` | Empty |
+| 0 | Command succeeded, including a send with a permalink warning | Command result; empty for dry-run (or help/version output) |
+| 1 | Runtime error before a mutating request, such as an unreadable `.env`, an unwritable cache path during target lookup or a target lookup that returns an HTTP success status with a non-JSON body | Empty |
 | 2 | Usage error: missing/unknown flags, exclusive inputs, invalid identity/headline, unreadable files, invalid blocks JSON/shape, empty message text, or invalid dry-run plain-text size | Empty |
 | 3 | No token for the requested identity, including credential-command failure | Empty |
-| 4 | Definitive failure: Slack rejection, local `text_too_long`, exhausted rate-limit retry, HTTP error, or `detail_failed` | `error=<code>`, preceded by `ts=<parent ts>` when a parent landed |
-| 5 | Outcome unknown: `outcome_unknown`, mutating `transport`/`unexpected_response`, non-Slack throws after mutation starts, or canvas `internal_error`/`fatal_error` | Empty |
+| 4 | Definitive failure: Slack rejection, lookup or read failure (including `transport`), unusable download directory (`invalid_dir`), `text_too_long`, exhausted rate-limit retry, HTTP error, or `detail_failed` | `error=<code>`, preceded by `ts=<parent ts>` when a parent landed |
+| 5 | Outcome unknown: no reliable acknowledgement for a send, update, delete, pin or upload step; `outcome_unknown`, non-Slack throws after mutation starts, or canvas `internal_error`/`fatal_error` | Empty |
 
 Local text limits use UTF-16 code units: bot post/DM/reply has a 40,000-unit
 ceiling; user post headlines and DMs retain 4000. Announce headlines remain
@@ -173,9 +199,26 @@ stdout and stderr, including warnings.
 Exit 5 always says `Check the channel before retrying.` A mutating
 `transport` failure is exit 5, not proof that nothing landed. Inspect the
 channel before retrying to avoid duplicate posts. Other core recovery messages
-retain pi wording such as `re-invoking slack_post`; CLI callers instead pass raw
-channel IDs and inspect the channel before re-running the command. Follow the
+retain pi wording such as `re-invoking slack_post`; CLI callers instead pass the same
+target and inspect the channel before re-running the command. Follow the
 announce recovery guidance for saved detail rather than posting a second headline.
+
+### Parity with the pi tools
+
+Every CLI invocation acts as one identity; unlike pi, it does not cross-check the other token's workspace. Mutations print `key=value` fields instead of pi tool text and structured details.
+
+| Pi tool | CLI command | CLI behavior and intended differences |
+|---|---|---|
+| `slack_post` | `post`, `reply`, `dm` | `post --as user` requires a one-line headline even without detail; multi-line bot posts can send detail in a second call. The CLI requires message text. `reply` has no blocks option and `dm` takes a user, not a thread or announcement detail. `--no-unfurl` disables both `unfurl_links` and `unfurl_media`; they cannot be set independently. |
+| `slack_update` | `update` | Inline or file text and a JSON blocks file; edited timestamp and available permalink. |
+| `slack_delete` | `delete` | Deleted timestamp only. |
+| `slack_pin` | `pin` | Pinned timestamp and available permalink. |
+| `slack_upload` | `upload` | File ID and available permalink. |
+| `slack_search` | `search` | Same compact text, with total and page trailer. |
+| `slack_thread` | `thread` | Same compact or raw text; `--raw` puts `complete`, `next_cursor` and throttle caveats on stderr. |
+| `slack_download` | `download` | Last field is `path=` through end of line; control characters or an initial quote require JSON string encoding. |
+| `slack_cache_refresh` | `cache-refresh` | `channels=<n> users=<n> emails=<n>` without the tool's email ratio or missing-scope hint. |
+| None | `canvas` | CLI-only whole-document replacement from a markdown file. |
 
 ## Configuration
 
@@ -395,7 +438,7 @@ returned by `slack_post { as: "bot" }` is not readable there
 | tool | identity | params (sketch) | behavior |
 |---|---|---|---|
 | `slack_search` | always user | `query`, `count` (<=100), `page` | `search.messages` with Slack's operator grammar (`in:#chan`, `from:@name`); one page per call, size-gated output |
-| `slack_thread` | always user | `channel`+`ts`, or `permalink`, optional `cursor` to resume, optional `raw` | `conversations.replies`, cursor-paginated to completion or a 50-page/5000-message cap (returns `next_cursor` when capped); default Block Kit flattening or raw JSON; size-gated |
+| `slack_thread` | always user | `channel`+`ts`, or `permalink`, optional `cursor` to resume, optional `raw` | `conversations.replies`, cursor-paginated to completion or a 50-page/5000-message cap (returns `next_cursor` when capped if Slack returned one); default Block Kit flattening or raw JSON; size-gated |
 | `slack_download` | always user | `file`, optional `dir` | Saves one Slack-hosted attachment and returns its absolute path; see [Attachment downloads](#attachment-downloads) |
 | `slack_post` | `as` | `channel`, `text`/`blocks`, optional `thread_ts`, optional `thread_body`, optional `unfurl_links`/`unfurl_media` | plain post, existing-thread reply (no headline), or announce (`text` headline + detail `blocks` with `thread_body` fallback) - see below |
 | `slack_update` | `as` | `channel`, `ts`, `text`/`blocks` | `chat.update`; only the original poster's identity can edit |
@@ -661,7 +704,7 @@ threaded reply, in one call. The headline is text-only `text`; original
   offset pagination: `count` up to 100, optional `page`); aggregating
   multiple pages is a caller concern.
 - `slack_thread` paginates by cursor up to 50 pages / 5,000 messages, then
-  returns `complete: false` plus a resumable `next_cursor`.
+  returns `complete: false` plus a resumable `next_cursor` if Slack returned one.
 - **Thread throttle caveat**: since 2025-05-29, `conversations.replies` is
   rate-limited to ~1 request/minute (limit capped at 15) for Slack apps that
   are neither Marketplace-listed nor classified internal. `slack_thread`
@@ -708,8 +751,7 @@ threaded reply, in one call. The headline is text-only `text`; original
 
 ### Claude Code, CI, and scripts
 
-Replace the hand-rolled sender with the CLI, using raw IDs and files for
-long detail:
+Pass a channel name or ID to the CLI and read long detail from a file:
 
 ```bash
 npx -y pi-quiver@latest slack post --channel C123456 --text "Released 1.2.3" --detail-file changelog.md --as user
@@ -756,10 +798,9 @@ and model authoring samples do not verify live Slack client rendering.
   into the known `thread_ts`; confirm no second headline or file upload.
 - Post a plain message as `user` and as `bot`.
 - Announce with a detail body large enough to trip the upload fallback.
-- Update a message.
-- Delete a message.
-- Pin a message.
-- Search for a message.
+- Run CLI `cache-refresh`, then target a saved `'#name'` to post a test message.
+- Use CLI `update` on that message and `pin` it. Confirm `search` finds the edited text, then `delete` the message with the original identity. Check the displayed timestamps and the changes in the channel.
+- `upload` a test file in a thread, read it back with CLI `thread --permalink`, then `download` the attachment and compare its bytes to the original.
 - Read a reply's permalink with `slack_thread`; for a known text attachment,
   download the listed ID and compare the saved bytes with the known contents.
 - Run `await tools.slack_cache_refresh({})` from a codemode script and confirm

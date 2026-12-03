@@ -12,9 +12,7 @@ import { formatSize, getAgentDir, type ExtensionAPI, type ExtensionContext, type
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
 import type { JsonValue } from "@earendil-works/pi-ai";
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
 	defaultApiCall,
@@ -24,11 +22,12 @@ import {
 	defaultUploadBytes,
 	INLINE_MAX_BYTES,
 	INLINE_MAX_LINES,
+	writeSpill,
 	buildPolicyBlock,
 	discoverRepoRoot,
 	resolveSlackConfig,
 	resolveCredential,
-	resolveToken,
+	pickCacheRefreshIdentity,
 	searchMessages,
 	readThread,
 	postMessage,
@@ -42,11 +41,11 @@ import {
 	type CoreDeps,
 	type MutationResult,
 	type AnnounceResult,
-	type SearchResult,
-	type ThreadResult,
+	searchResultText,
+	threadResultText,
 	type UnresolvedMention,
 } from "../lib/slack-core.ts";
-import { cacheFilePath, cachedUserNames, teamIdFor, resolveChannel, refreshCache, resolveMentions, assertSameTeam, type CacheCtx } from "../lib/slack-cache.ts";
+import { cachedUserNames, resolveWorkspace, resolveChannel, refreshCache, resolveMentions, type CacheCtx } from "../lib/slack-cache.ts";
 
 const SLACK_FORMATTING_GUIDANCE: { rules: string[]; example: string } = {
 	rules: [
@@ -92,12 +91,7 @@ function structuredMessages(messages: Record<string, unknown>[], slug: string): 
 		// These are raw JSON objects from Slack's transport, not a projected message subset.
 		return { messages: messages as JsonValue[] };
 	}
-	const hash = createHash("sha256").update(json).digest("hex").slice(0, 8);
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
-	const file = join(dir, `${Date.now()}-${hash}-${slug}.json`);
-	writeFileSync(file, json, "utf8");
-	return { file };
+	return { file: writeSpill(json, `${slug}.json`) };
 }
 
 const IDENTITY = Type.Union([Type.Literal("user"), Type.Literal("bot")], {
@@ -141,45 +135,12 @@ async function resolveCall(
 	repoRoot: string,
 ): Promise<ResolvedCall> {
 	const token = await resolveCredential(identity, cfg, process.env, repoRoot);
-	const teamId = await teamIdFor(token, defaultApiCall, signal);
 	const otherIdentity = identity === "user" ? "bot" : "user";
-	const otherTeamId = await (async () => {
-		if (otherIdentity === "user" && cfg.userTokenCommand) return undefined;
-		try {
-			const otherToken = await resolveCredential(otherIdentity, cfg, process.env, repoRoot);
-			return await teamIdFor(otherToken, defaultApiCall, signal);
-		} catch {
-			// Other identity's token can't be resolved/authenticated - best-effort
-			// cross-check only, never fail the acting identity's call for this.
-			return undefined;
-		}
-	})();
-	if (otherTeamId !== undefined) {
-		assertSameTeam(teamId, otherTeamId);
-	}
-	const filePath = cacheFilePath(cfg, repoRoot, teamId);
-	const cacheCtx: CacheCtx = { apiCall: defaultApiCall, token, filePath, signal };
-	const deps: CoreDeps = { apiCall: defaultApiCall, token, signal };
-	return { token, teamId, filePath, cacheCtx, deps };
-}
-
-/**
- * slack_cache_refresh's identity pick: user token when present, else bot (spec "Cache" section).
- * Pure and network-free - command configuration counts as a user credential without executing it.
- */
-export function pickCacheRefreshIdentity(
-	cfg: SlackConfig,
-	env: Record<string, string | undefined>,
-	repoRoot: string,
-): "user" | "bot" {
-	if (cfg.userTokenCommand) return "user";
-	try {
-		resolveToken("user", cfg, env, repoRoot);
-		return "user";
-	} catch (err) {
-		if (err instanceof SlackError && err.code === "missing_token") return "bot";
-		throw err;
-	}
+	const workspace = await resolveWorkspace({
+		token, apiCall: defaultApiCall, cfg, repoRoot, signal,
+		otherToken: otherIdentity === "user" && cfg.userTokenCommand ? undefined : () => resolveCredential(otherIdentity, cfg, process.env, repoRoot),
+	});
+	return { token, ...workspace, deps: { apiCall: defaultApiCall, token, signal } };
 }
 
 /** G9: markdown_text is rejected as a posting field (spec "Tool surface") - schemas don't define
@@ -219,18 +180,6 @@ function mentionAwareResult(
 		content: [{ type: "text" as const, text: suffix ? `${channelLine(result)} | ${suffix}` : channelLine(result) }],
 		details: { ...result, ...(mentions.unresolved.length > 0 ? { unresolvedMentions: mentions.unresolved } : {}) },
 	};
-}
-
-export function searchResultText(result: Omit<SearchResult, "matches">): string {
-	return `${result.output}\n\ntotal: ${result.total} | page: ${result.page} of ${result.pageCount}`;
-}
-
-export function threadResultText(result: Omit<ThreadResult, "messages">, raw = false): string {
-	if (raw) return result.output;
-	const lines = [result.output, "", `complete: ${result.complete}`];
-	if (!result.complete && result.nextCursor) lines.push(`next_cursor: ${result.nextCursor}`);
-	if (result.caveat) lines.push(result.caveat);
-	return lines.join("\n");
 }
 
 function oneLine(theme: Theme, name: string, arg: string): Text {

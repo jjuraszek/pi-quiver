@@ -37,7 +37,7 @@ async function run(f: ReturnType<typeof fixture>, args: string[], script: Script
 	assert.ok(parsed.ok && parsed.cmd === "slack");
 	const transport = scriptedApiCall(script);
 	let stdout = "", stderr = "";
-	const code = await runSlack(parsed, { ...f, apiCall: apiCall ?? transport.apiCall, uploadBytes, stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; } });
+	const code = await runSlack(parsed, { ...f, apiCall: apiCall ?? transport.apiCall, uploadBytes, downloadBytes: async () => assert.fail("unexpected download"), stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; } });
 	transport.exhausted();
 	assert.ok(!(stdout + stderr).includes("synthetic\nsecret"));
 	return { code, stdout, stderr, calls: transport.calls };
@@ -94,6 +94,42 @@ function commandSentinel(f: ReturnType<typeof fixture>) {
 	f.file("agent/settings.json", JSON.stringify({ quiver: { slack: { userTokenCommand: [process.execPath, "-e", `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); process.stdout.write('command-token')`] } } }));
 	return marker;
 }
+
+test("new command usage errors precede credentials and ignore piped stdin", async () => {
+	const f = fixture();
+	const marker = commandSentinel(f);
+	f.file("not-array", "{}");
+	f.file("empty", "");
+	const target = ["--channel", "C1", "--ts", "1.1"];
+	const piped = spawnSync(process.execPath, [harnessPath, "slack", "update", ...target], { cwd: f.cwd, env: f.env, input: "not a content flag", encoding: "utf8", timeout: 10000 });
+	assert.equal(piped.status, 2);
+	assert.deepEqual(JSON.parse(piped.stdout).calls, []);
+	assert.equal(existsSync(marker), false);
+	for (const args of [
+		["update", ...target, "--text", "a", "--text-file", "b"],
+		["update", ...target, "--text", ""],
+		["update", ...target, "--text-file", "empty"],
+		...["--text-file", "--blocks-file"].map(flag => ["update", ...target, flag, "missing"]),
+		["update", ...target, "--blocks-file", "not-array"],
+		...["update", "delete", "pin"].flatMap(cmd => [["--ts", "1.1"], ["--channel", "C1"]].map(part => [cmd, ...part, ...(cmd === "update" ? ["--text", "a"] : [])])),
+		...["delete", "pin"].flatMap(cmd => ["--text", "--text-file", "--blocks-file"].map(flag => [cmd, ...target, flag, "a"])),
+		["upload", "--path", "missing"], ["upload", "--channel", "C1"], ["upload", "--channel", "C1", "--path", "missing"],
+		["thread"], ["thread", "--channel", "C1"], ["thread", "--ts", "1.1"], ["search"], ["download"],
+		["thread", "--permalink", "invalid"],
+		["download", "--file", "invalid"],
+		["search", "--query", "a", "--count", "1.5"],
+		["search", "--query", "a", "--page", "0"],
+		...[["thread", ...target], ["search", "--query", "a"], ["download", "--file", "F1"], ["cache-refresh"]].map(cmd => [...cmd, "--as", "user"]),
+	]) {
+		if (!parseCliArgs(["slack", ...args]).ok) continue;
+		const r = await run(f, args, []);
+		const context = `${JSON.stringify(args)} exited ${r.code}; stderr:\n${r.stderr}`;
+		assert.equal(r.code, 2, context);
+		assert.match(r.stderr, /^usage: /);
+		assert.equal(r.stdout, "");
+		assert.equal(existsSync(marker), false, context);
+	}
+});
 
 test("local file and content failures precede credential commands in both safety modes", async () => {
 	for (const flags of [[], ["--dry-run"], ["--token-from-env"], ["--dry-run", "--token-from-env"]]) {

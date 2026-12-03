@@ -11,7 +11,7 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -247,6 +247,21 @@ export function resolveToken(
 	);
 }
 
+export function pickCacheRefreshIdentity(
+	cfg: SlackConfig,
+	env: Record<string, string | undefined>,
+	repoRoot: string,
+): "user" | "bot" {
+	if (cfg.userTokenCommand) return "user";
+	try {
+		resolveToken("user", cfg, env, repoRoot);
+		return "user";
+	} catch (err) {
+		if (err instanceof SlackError && err.code === "missing_token") return "bot";
+		throw err;
+	}
+}
+
 function runCredentialCommand(command: string[], timeoutMs: number): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const [file, ...args] = command;
@@ -294,6 +309,7 @@ export const MAX_RETRY_AFTER_MS = 30_000;
 const RETRY_AFTER_DEFAULT_S = 2;
 
 export interface ApiOpts {
+	readBody?: (response: Response) => Promise<Record<string, unknown>>;
 	retry?: boolean;
 	signal?: AbortSignal;
 }
@@ -438,7 +454,7 @@ export function makeApiCall(
 		if (!res.ok) {
 			throw new SlackError(`http_${res.status}`, `Slack API ${method} returned HTTP ${res.status}.`);
 		}
-		const data = (await res.json()) as Record<string, unknown>;
+		const data = opts.readBody ? await opts.readBody(res) : (await res.json()) as Record<string, unknown>;
 		if (data.ok === false) throw mapSlackApiError(data);
 		return data;
 	}
@@ -511,6 +527,26 @@ export const INLINE_MAX_LINES = 1_000;
 export const PREVIEW_MAX_LINES = 60;
 export const PREVIEW_MAX_BYTES = 4_000;
 
+export function writeSpill(text: string, suffix: string): string {
+	const dir = join(tmpdir(), "pi-slack");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const parent = lstatSync(dir);
+	if (!parent.isDirectory() || (process.getuid && (parent.uid !== process.getuid() || (parent.mode & 0o022) !== 0))) {
+		throw new Error(`Unsafe Slack spill directory: ${dir}`);
+	}
+	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
+	const timestamp = Date.now();
+	for (let i = 0; ; i++) {
+		const path = join(dir, `${timestamp}${i ? `-${i}` : ""}-${hash}-${suffix}`);
+		try {
+			writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+			return path;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+		}
+	}
+}
+
 export function gateOutput(text: string, slug: string): { output: string; spilled: boolean; path?: string } {
 	const byteLength = Buffer.byteLength(text, "utf8");
 	const lineCount = text === "" ? 1 : text.split("\n").length;
@@ -518,11 +554,7 @@ export function gateOutput(text: string, slug: string): { output: string; spille
 		return { output: text, spilled: false };
 	}
 
-	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
-	const path = join(dir, `${Date.now()}-${hash}-${slug}.md`);
-	writeFileSync(path, text, "utf8");
+	const path = writeSpill(text, `${slug}.md`);
 
 	let preview = text.split("\n").slice(0, PREVIEW_MAX_LINES).join("\n");
 	if (Buffer.byteLength(preview, "utf8") > PREVIEW_MAX_BYTES) {
@@ -589,6 +621,18 @@ export interface ThreadResult {
 	nextCursor?: string;
 	caveat?: string;
 	messageCount: number;
+}
+
+export function searchResultText(result: Omit<SearchResult, "matches">): string {
+	return `${result.output}\n\ntotal: ${result.total} | page: ${result.page} of ${result.pageCount}`;
+}
+
+export function threadResultText(result: Omit<ThreadResult, "messages">, raw = false): string {
+	if (raw) return result.output;
+	const lines = [result.output, "", `complete: ${result.complete}`];
+	if (!result.complete && result.nextCursor) lines.push(`next_cursor: ${result.nextCursor}`);
+	if (result.caveat) lines.push(result.caveat);
+	return lines.join("\n");
 }
 
 const THREAD_THROTTLE_CAVEAT =
@@ -981,21 +1025,26 @@ function writeError(err: unknown): SlackError {
 	return new SlackError("write_failed", `Could not save Slack file: ${(err as Error).message}`);
 }
 
-async function createDownload(dir: string, name: string, id: string) {
+async function createDownload(dir: string, name: string, id: string, reportUnusableDir?: boolean) {
 	const ext = extname(name);
 	for (const filename of [name, `${name.slice(0, name.length - ext.length)}-${id}${ext}`]) {
 		const path = join(dir, filename);
 		try {
 			return { path, handle: await open(path, "wx", 0o600) };
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw writeError(err);
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code === "EEXIST") continue;
+			if (reportUnusableDir && (code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT" || code === "ENOTDIR")) {
+				throw new SlackError("invalid_dir", `Cannot use download directory: ${(err as Error).message}`);
+			}
+			throw writeError(err);
 		}
 	}
 	throw new SlackError("file_exists", "Both download names are taken. Choose another dir.");
 }
 
 export async function downloadFile(
-	args: { fileId: string; dir?: string }, deps: CoreDeps & { downloadBytes: DownloadBytes },
+	args: { fileId: string; dir?: string }, deps: CoreDeps & { downloadBytes: DownloadBytes; reportUnusableDir?: boolean },
 ) {
 	const { fileId } = args;
 	const data = await deps.apiCall("files.info", deps.token, { file: fileId }, { retry: true, signal: deps.signal });
@@ -1034,7 +1083,7 @@ export async function downloadFile(
 		if (isHtml(response.contentType) && !isHtml(mimetype)) {
 			throw new SlackError("file_auth_redirect", "Slack returned an HTML page instead of the requested file.");
 		}
-		const { path, handle } = await createDownload(dir, safeDownloadName(name, fileId), fileId);
+		const { path, handle } = await createDownload(dir, safeDownloadName(name, fileId), fileId, deps.reportUnusableDir);
 		ownedPath = path;
 		let size = 0;
 		try {
@@ -1167,14 +1216,7 @@ export function formatUnresolvedSuffix(
 }
 
 export function persistDetail(body: string, format: "md" | "json" = "md"): string {
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
-	const hash = createHash("sha256").update(body).digest("hex").slice(0, 8);
-	// Same-millisecond re-invocation with identical content hashes to the same filename and
-	// overwrites with byte-identical bytes - harmless, so no collision handling is needed here.
-	const path = join(dir, `${Date.now()}-${hash}-detail.${format}`);
-	writeFileSync(path, body, "utf8");
-	return path;
+	return writeSpill(body, `detail.${format}`);
 }
 
 export function assertHeadline(text: string): void {

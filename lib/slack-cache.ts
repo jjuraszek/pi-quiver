@@ -79,6 +79,25 @@ export function assertSameTeam(a: string | undefined, b: string | undefined): vo
 	}
 }
 
+export async function resolveWorkspace({ token, apiCall, cfg, repoRoot, signal, otherToken, dirs }: {
+	token: string; apiCall: ApiCall; cfg: SlackConfig; repoRoot: string; signal?: AbortSignal;
+	otherToken?: () => Promise<string | undefined>; dirs?: Parameters<typeof cacheFilePath>[3];
+}) {
+	const teamId = await teamIdFor(token, apiCall, signal);
+	if (otherToken) {
+		let otherTeamId: string | undefined;
+		try {
+			const credential = await otherToken();
+			if (credential) otherTeamId = await teamIdFor(credential, apiCall, signal);
+		} catch {
+			// Only an authenticated second identity can establish a workspace mismatch.
+		}
+		assertSameTeam(teamId, otherTeamId);
+	}
+	const filePath = cacheFilePath(cfg, repoRoot, teamId, dirs);
+	return { filePath, teamId, cacheCtx: { token, apiCall, filePath, signal } };
+}
+
 function readCacheFile(filePath: string): SlackCacheFile | undefined {
 	try {
 		return JSON.parse(readFileSync(filePath, "utf8")) as SlackCacheFile;
@@ -100,6 +119,9 @@ function atomicWrite(filePath: string, data: SlackCacheFile): void {
 
 function mergeAndWrite(filePath: string, teamId: string, patch: (base: SlackCacheFile) => void): void {
 	const base = existsSync(filePath) ? (readCacheFile(filePath) ?? emptyCache(teamId)) : emptyCache(teamId);
+	// JSON.parse restores ordinary objects; writes must treat __proto__ as a name.
+	Object.setPrototypeOf(base.channels, null);
+	Object.setPrototypeOf(base.users, null);
 	patch(base);
 	base.refreshed_at = new Date().toISOString();
 	atomicWrite(filePath, base);
@@ -129,6 +151,32 @@ async function openDm(userId: string, ctx: CacheCtx): Promise<string> {
 	return channel.id;
 }
 
+async function readListPage(ctx: CacheCtx, method: "conversations.list" | "users.list", cursor: string) {
+	const list = method === "conversations.list" ? "channels" : "members";
+	const data = await ctx.apiCall(method, ctx.token, {
+		limit: 1000,
+		...(list === "channels" ? { types: "public_channel,private_channel" } : {}),
+		...(cursor ? { cursor } : {}),
+	}, { retry: false, signal: ctx.signal });
+	const records = data?.[list];
+	if (!Array.isArray(records)) {
+		throw new SlackError("unexpected_response", `${method} returned no ${list} array.`);
+	}
+	const entries = (records as (SlackUser | null)[]).filter((record): record is SlackUser => {
+		if (list === "members" && record?.deleted === true) return false;
+		if (typeof record?.name !== "string" || !record.name || typeof record.id !== "string" || !record.id) {
+			throw new SlackError("unexpected_response", `${method} returned a record without a name or ID.`);
+		}
+		return true;
+	});
+	const meta = data.response_metadata as { next_cursor?: unknown } | undefined;
+	const nextCursor = meta && Object.hasOwn(meta, "next_cursor") ? meta.next_cursor : "";
+	if (typeof nextCursor !== "string") {
+		throw new SlackError("unexpected_response", `${method} returned a non-string next_cursor.`);
+	}
+	return { entries, nextCursor };
+}
+
 export async function resolveChannel(input: string, ctx: CacheCtx): Promise<string> {
 	if (RAW_CHANNEL_ID.test(input)) return input;
 	if (RAW_USER_ID.test(input) || input.startsWith("@")) {
@@ -138,8 +186,7 @@ export async function resolveChannel(input: string, ctx: CacheCtx): Promise<stri
 	const name = stripPrefix(input);
 
 	const cached = readCacheFile(ctx.filePath);
-	const hit = cached?.channels[name];
-	if (hit !== undefined) return hit;
+	if (cached && Object.hasOwn(cached.channels, name)) return cached.channels[name];
 
 	let cursor = "";
 	for (let page = 1; ; page++) {
@@ -149,13 +196,7 @@ export async function resolveChannel(input: string, ctx: CacheCtx): Promise<stri
 				`resolveChannel: conversations.list did not terminate within ${MAX_LIST_PAGES} pages.`,
 			);
 		}
-		const data = await ctx.apiCall(
-			"conversations.list",
-			ctx.token,
-			{ limit: 1000, types: "public_channel,private_channel", ...(cursor ? { cursor } : {}) },
-			{ retry: false, signal: ctx.signal },
-		);
-		const channels = (data.channels as { id: string; name: string }[]) ?? [];
+		const { entries: channels, nextCursor } = await readListPage(ctx, "conversations.list", cursor);
 		const match = channels.find((c) => c.name === name);
 		if (match) {
 			mergeAndWrite(ctx.filePath, cached?.team_id ?? (await teamIdFor(ctx.token, ctx.apiCall, ctx.signal)), (base) => {
@@ -163,8 +204,6 @@ export async function resolveChannel(input: string, ctx: CacheCtx): Promise<stri
 			});
 			return match.id;
 		}
-		const meta = data.response_metadata as { next_cursor?: string } | undefined;
-		const nextCursor = meta?.next_cursor ?? "";
 		// Slack can echo the same cursor repeatedly under throttling - treat a repeated non-empty
 		// cursor as exhaustion rather than spinning until MAX_LIST_PAGES.
 		if (nextCursor !== "" && nextCursor === cursor) break;
@@ -195,8 +234,7 @@ export async function resolveUser(input: string, ctx: CacheCtx): Promise<string>
 
 	const cached = readCacheFile(ctx.filePath);
 	if (cached) {
-		const byUsername = cached.users[name];
-		if (byUsername) return byUsername.id;
+		if (Object.hasOwn(cached.users, name)) return cached.users[name].id;
 
 		// Same gate as resolveMentions' aliasTrusted: an alias match is conclusive only against a
 		// complete workspace snapshot; a partial cache may hold a different person with that alias.
@@ -231,15 +269,8 @@ export async function resolveUser(input: string, ctx: CacheCtx): Promise<string>
 				`resolveUser: users.list did not terminate within ${MAX_LIST_PAGES} pages.`,
 			);
 		}
-		const data = await ctx.apiCall(
-			"users.list",
-			ctx.token,
-			{ limit: 1000, ...(cursor ? { cursor } : {}) },
-			{ retry: false, signal: ctx.signal },
-		);
-		const members = (data.members as SlackUser[]) ?? [];
+		const { entries: members, nextCursor } = await readListPage(ctx, "users.list", cursor);
 		for (const u of members) {
-			if (u.deleted === true) continue;
 			if (u.name === name) {
 				mergeAndWrite(ctx.filePath, cached?.team_id ?? (await teamIdFor(ctx.token, ctx.apiCall, ctx.signal)), (base) => {
 					base.users[name] = toUserEntry(u);
@@ -249,8 +280,6 @@ export async function resolveUser(input: string, ctx: CacheCtx): Promise<string>
 			if (u.profile?.display_name === name) displayCandidates.push(u);
 			if ((u.profile?.real_name ?? u.real_name) === name) realCandidates.push(u);
 		}
-		const meta = data.response_metadata as { next_cursor?: string } | undefined;
-		const nextCursor = meta?.next_cursor ?? "";
 		// Slack can echo the same cursor repeatedly under throttling - treat a repeated non-empty
 		// cursor as exhaustion rather than spinning until MAX_LIST_PAGES.
 		if (nextCursor !== "" && nextCursor === cursor) break;
@@ -325,7 +354,7 @@ function isBoundary(text: string, atIndex: number): boolean {
  */
 export async function resolveMentions(
 	fields: { field: "text" | "thread_body"; value: string }[],
-	ctx: CacheCtx,
+	ctx: CacheCtx | undefined,
 ): Promise<{
 	values: string[];
 	unresolved: UnresolvedMention[];
@@ -368,7 +397,7 @@ export async function resolveMentions(
 		}
 	});
 
-	const cached = readCacheFile(ctx.filePath);
+	const cached = ctx && readCacheFile(ctx.filePath);
 	const resolved = new Map<string, string>();
 	const aliasTrusted = cached?.snapshot_at !== undefined;
 	// Names an aliasTrusted FULL snapshot already proved ambiguous: a live users.list call
@@ -377,9 +406,8 @@ export async function resolveMentions(
 
 	if (cached) {
 		for (const name of wanted) {
-			const byUsername = cached.users[name];
-			if (byUsername) {
-				resolved.set(name, byUsername.id);
+			if (Object.hasOwn(cached.users, name)) {
+				resolved.set(name, cached.users[name].id);
 				continue;
 			}
 			if (!aliasTrusted) continue;
@@ -402,7 +430,7 @@ export async function resolveMentions(
 	const outstanding = [...wanted].filter((n) => !resolved.has(n) && !conclusivelyAmbiguous.has(n));
 	let lookupError: string | undefined;
 
-	if (outstanding.length > 0) {
+	if (ctx && outstanding.length > 0) {
 		try {
 			const found = new Map<string, SlackUser>();
 			const aliasHits = new Map<string, SlackUser[]>();
@@ -414,14 +442,8 @@ export async function resolveMentions(
 						`resolveMentions: users.list did not terminate within ${MAX_LIST_PAGES} pages.`,
 					);
 				}
-				const data = await ctx.apiCall(
-					"users.list",
-					ctx.token,
-					{ limit: 1000, ...(cursor ? { cursor } : {}) },
-					{ retry: false, signal: ctx.signal },
-				);
-				for (const u of (data.members as SlackUser[]) ?? []) {
-					if (u.deleted === true) continue;
+				const { entries: members, nextCursor } = await readListPage(ctx, "users.list", cursor);
+				for (const u of members) {
 					for (const name of outstanding) {
 						if (u.name === name) found.set(name, u);
 						else if (u.profile?.display_name === name || (u.profile?.real_name ?? u.real_name) === name) {
@@ -429,8 +451,6 @@ export async function resolveMentions(
 						}
 					}
 				}
-				const meta = data.response_metadata as { next_cursor?: string } | undefined;
-				const nextCursor = meta?.next_cursor ?? "";
 				if (nextCursor !== "" && nextCursor === cursor) break;
 				cursor = nextCursor;
 				if (!cursor) break;
@@ -500,8 +520,8 @@ export async function resolveMentions(
  */
 export async function refreshCache(ctx: CacheCtx): Promise<{ channels: number; users: number; emails: number }> {
 	const teamId = await teamIdFor(ctx.token, ctx.apiCall, ctx.signal);
-	const channels: Record<string, string> = {};
-	const users: Record<string, UserEntry> = {};
+	const channels: Record<string, string> = Object.create(null);
+	const users: Record<string, UserEntry> = Object.create(null);
 
 	let cursor = "";
 	for (let page = 1; ; page++) {
@@ -511,16 +531,8 @@ export async function refreshCache(ctx: CacheCtx): Promise<{ channels: number; u
 				`refreshCache: conversations.list did not terminate within ${MAX_LIST_PAGES} pages.`,
 			);
 		}
-		const data = await ctx.apiCall(
-			"conversations.list",
-			ctx.token,
-			{ limit: 1000, types: "public_channel,private_channel", ...(cursor ? { cursor } : {}) },
-			{ retry: false, signal: ctx.signal },
-		);
-		const list = (data.channels as { id: string; name: string }[]) ?? [];
-		for (const c of list) channels[c.name] = c.id;
-		const meta = data.response_metadata as { next_cursor?: string } | undefined;
-		const nextCursor = meta?.next_cursor ?? "";
+		const { entries, nextCursor } = await readListPage(ctx, "conversations.list", cursor);
+		for (const c of entries) channels[c.name] = c.id;
 		// A repeated non-empty cursor never terminates via has_more logic - refresh must not write a
 		// partial cache, so this is a hard overflow, not silent exhaustion (unlike the scan loops).
 		if (nextCursor !== "" && nextCursor === cursor) {
@@ -541,14 +553,8 @@ export async function refreshCache(ctx: CacheCtx): Promise<{ channels: number; u
 				`refreshCache: users.list did not terminate within ${MAX_LIST_PAGES} pages.`,
 			);
 		}
-		const data = await ctx.apiCall("users.list", ctx.token, { limit: 1000, ...(cursor ? { cursor } : {}) }, { retry: false, signal: ctx.signal });
-		const members = (data.members as SlackUser[]) ?? [];
-		for (const u of members) {
-			if (u.deleted === true) continue;
-			users[u.name] = toUserEntry(u);
-		}
-		const meta = data.response_metadata as { next_cursor?: string } | undefined;
-		const nextCursor = meta?.next_cursor ?? "";
+		const { entries, nextCursor } = await readListPage(ctx, "users.list", cursor);
+		for (const u of entries) users[u.name] = toUserEntry(u);
 		if (nextCursor !== "" && nextCursor === cursor) {
 			throw new SlackError(
 				"pagination_overflow",
