@@ -161,7 +161,7 @@ to stderr and are nonfatal.
 | Exit | Meaning | Stdout |
 |---|---|---|
 | 0 | Command succeeded, including a send with a permalink warning | Command result; empty for dry-run (or help/version output) |
-| 1 | Runtime error before a mutating request, such as an unreadable `.env`, an unwritable cache path or a target lookup that returns an HTTP success status with a non-JSON body | Empty |
+| 1 | Runtime error before a mutating request, such as an unreadable `.env`, an unwritable cache path during target lookup or a target lookup that returns an HTTP success status with a non-JSON body | Empty |
 | 2 | Usage error: missing/unknown flags, exclusive inputs, invalid identity/headline, unreadable files, invalid blocks JSON/shape, empty message text, or invalid dry-run plain-text size | Empty |
 | 3 | No token for the requested identity, including credential-command failure | Empty |
 | 4 | Definitive failure: Slack rejection, lookup or read failure (including `transport`), unusable download directory (`invalid_dir`), `text_too_long`, exhausted rate-limit retry, HTTP error, or `detail_failed` | `error=<code>`, preceded by `ts=<parent ts>` when a parent landed |
