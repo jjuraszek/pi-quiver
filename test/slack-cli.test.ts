@@ -429,6 +429,19 @@ test("thread prints compact or raw messages and resumes from the reported cursor
 	}
 });
 
+test("throttled raw threads print the caveat and any resume cursor on stderr", async (t) => {
+	const f = fixture(t);
+	const caveat = "Since 2025-05-29, conversations.replies is rate limited to ~1 request/minute with limit capped at 15 for apps that are neither Marketplace-listed nor classified internal.";
+	for (const cursor of [undefined, "p2"]) {
+		const r = await f.run(["thread", "--raw", "--channel", "C1", "--ts", "1", ...(cursor ? ["--cursor", cursor] : [])], [
+			{ method: "conversations.replies", error: new SlackError("rate_limited", "Too many requests") },
+		]);
+		assert.equal(r.code, 0, r.stderr);
+		assert.equal(r.stdout, "[]\n");
+		assert.equal(r.stderr, `complete: false\n${cursor ? `next_cursor: ${cursor}\n` : ""}${caveat}\n`);
+	}
+});
+
 test("update sends only the supplied content and prints the edited message permalink", async (t) => {
 	const f = fixture(t);
 	const text = "replacement\nsecond line";
