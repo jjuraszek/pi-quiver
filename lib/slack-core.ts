@@ -11,7 +11,7 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -527,6 +527,26 @@ export const INLINE_MAX_LINES = 1_000;
 export const PREVIEW_MAX_LINES = 60;
 export const PREVIEW_MAX_BYTES = 4_000;
 
+function writeSpill(text: string, slug: string): string {
+	const dir = join(tmpdir(), "pi-slack");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const parent = lstatSync(dir);
+	if (!parent.isDirectory() || (process.getuid && (parent.uid !== process.getuid() || (parent.mode & 0o022) !== 0))) {
+		throw new Error(`Unsafe Slack spill directory: ${dir}`);
+	}
+	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
+	const timestamp = Date.now();
+	for (let i = 0; ; i++) {
+		const path = join(dir, `${timestamp}${i ? `-${i}` : ""}-${hash}-${slug}.md`);
+		try {
+			writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+			return path;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+		}
+	}
+}
+
 export function gateOutput(text: string, slug: string): { output: string; spilled: boolean; path?: string } {
 	const byteLength = Buffer.byteLength(text, "utf8");
 	const lineCount = text === "" ? 1 : text.split("\n").length;
@@ -534,11 +554,7 @@ export function gateOutput(text: string, slug: string): { output: string; spille
 		return { output: text, spilled: false };
 	}
 
-	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const path = join(dir, `${Date.now()}-${hash}-${slug}.md`);
-	writeFileSync(path, text, { encoding: "utf8", mode: 0o600 });
+	const path = writeSpill(text, slug);
 
 	let preview = text.split("\n").slice(0, PREVIEW_MAX_LINES).join("\n");
 	if (Buffer.byteLength(preview, "utf8") > PREVIEW_MAX_BYTES) {

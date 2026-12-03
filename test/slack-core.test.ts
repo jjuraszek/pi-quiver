@@ -742,17 +742,57 @@ test("gateOutput: text under the inline caps is returned inline, not spilled", (
 	assert.equal(result.path, undefined);
 });
 
-test("gateOutput: text over INLINE_MAX_BYTES spills to tmpdir/pi-slack with a bounded preview", () => {
+test("gateOutput: large text gets a bounded preview and a new private file only under a safe directory", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "quiver-spill-"));
+	for (const key of ["TMPDIR", "TMP", "TEMP"]) {
+		const previous = process.env[key];
+		process.env[key] = root;
+		t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+	}
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const dir = join(root, "pi-slack");
+	t.mock.method(Date, "now", () => 12345);
 	const big = "y".repeat(INLINE_MAX_BYTES + 1);
 	const result = gateOutput(big, "unit");
 	assert.equal(result.spilled, true);
 	assert.ok(result.path);
-	assert.ok(result.path!.startsWith(join(tmpdir(), "pi-slack")));
+	assert.equal(dirname(result.path), dir);
 	assert.ok(Buffer.byteLength(result.output, "utf8") <= PREVIEW_MAX_BYTES + 200);
 	assert.ok(result.output.split("\n").length <= PREVIEW_MAX_LINES + 5);
 	if (process.platform !== "win32") assert.equal(lstatSync(result.path!).mode & 0o077, 0, "spill file is private");
-	const full = readFileSync(result.path!, "utf8");
-	assert.equal(full, big);
+	assert.equal(readFileSync(result.path!, "utf8"), big);
+	if (process.platform !== "win32") {
+		assert.equal(lstatSync(dir).mode & 0o077, 0, "new directory is private");
+		chmodSync(dir, 0o755);
+	}
+	writeFileSync(result.path!, "keep");
+	const next = gateOutput(big, "unit");
+	assert.equal(readFileSync(result.path!, "utf8"), "keep");
+	assert.equal(readFileSync(next.path!, "utf8"), big);
+
+	if (process.platform !== "win32") {
+		for (const mode of [0o775, 0o757]) {
+			chmodSync(dir, mode);
+			assert.throws(() => gateOutput(big, "unit"), /unsafe/i);
+		}
+		chmodSync(dir, 0o755);
+		const uid = lstatSync(dir).uid;
+		const getuid = process.getuid;
+		process.getuid = () => uid + 1;
+		try {
+			assert.throws(() => gateOutput(big, "unit"), /unsafe/i);
+		} finally {
+			process.getuid = getuid;
+		}
+	}
+	rmSync(dir, { recursive: true });
+	const target = mkdtempSync(join(root, "target-"));
+	symlinkSync(target, dir, "junction");
+	assert.throws(() => gateOutput(big, "unit"), /unsafe/i);
+	assert.deepEqual(readdirSync(target), []);
+	rmSync(dir);
+	writeFileSync(dir, "not a directory");
+	assert.throws(() => gateOutput(big, "unit"));
 });
 
 test("gateOutput: text over INLINE_MAX_LINES spills even when under the byte cap", () => {
