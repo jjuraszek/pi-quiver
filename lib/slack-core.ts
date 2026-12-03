@@ -527,7 +527,7 @@ export const INLINE_MAX_LINES = 1_000;
 export const PREVIEW_MAX_LINES = 60;
 export const PREVIEW_MAX_BYTES = 4_000;
 
-function writeSpill(text: string, slug: string): string {
+export function writeSpill(text: string, suffix: string): string {
 	const dir = join(tmpdir(), "pi-slack");
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const parent = lstatSync(dir);
@@ -537,7 +537,7 @@ function writeSpill(text: string, slug: string): string {
 	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
 	const timestamp = Date.now();
 	for (let i = 0; ; i++) {
-		const path = join(dir, `${timestamp}${i ? `-${i}` : ""}-${hash}-${slug}.md`);
+		const path = join(dir, `${timestamp}${i ? `-${i}` : ""}-${hash}-${suffix}`);
 		try {
 			writeFileSync(path, text, { flag: "wx", mode: 0o600 });
 			return path;
@@ -554,7 +554,7 @@ export function gateOutput(text: string, slug: string): { output: string; spille
 		return { output: text, spilled: false };
 	}
 
-	const path = writeSpill(text, slug);
+	const path = writeSpill(text, `${slug}.md`);
 
 	let preview = text.split("\n").slice(0, PREVIEW_MAX_LINES).join("\n");
 	if (Buffer.byteLength(preview, "utf8") > PREVIEW_MAX_BYTES) {
@@ -1216,14 +1216,7 @@ export function formatUnresolvedSuffix(
 }
 
 export function persistDetail(body: string, format: "md" | "json" = "md"): string {
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
-	const hash = createHash("sha256").update(body).digest("hex").slice(0, 8);
-	// Same-millisecond re-invocation with identical content hashes to the same filename and
-	// overwrites with byte-identical bytes - harmless, so no collision handling is needed here.
-	const path = join(dir, `${Date.now()}-${hash}-detail.${format}`);
-	writeFileSync(path, body, "utf8");
-	return path;
+	return writeSpill(body, `detail.${format}`);
 }
 
 export function assertHeadline(text: string): void {

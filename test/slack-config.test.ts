@@ -1308,7 +1308,6 @@ test("slack_update: markdown_text field is rejected before any token resolution"
 // network.
 
 test("slack_thread structured results preserve raw objects, pagination and independent spill gates", async (t) => {
-	// Freeze only the filename timestamp so the raw-mode comparison includes spill paths.
 	t.mock.method(Date, "now", () => 1800000000000);
 	const small = { ts: "1.1", text: "fallback", user: "U1", channel: { name: "general", future: true },
 		blocks: [{ type: "section", text: { type: "mrkdwn", text: "body" } }], evolving: { nested: [1, true] } };
@@ -1332,6 +1331,7 @@ test("slack_thread structured results preserve raw objects, pagination and indep
 			assert.ok(schema, "thread must declare outputSchema");
 			for (const scenario of scenarios) {
 				let compact: unknown;
+				let compactFile: string | undefined;
 				for (const raw of [false, true]) {
 					let calls = 0;
 					await withFakeFetch({
@@ -1358,10 +1358,14 @@ test("slack_thread structured results preserve raw objects, pagination and indep
 						assert.equal(Object.hasOwn(data, "caveat"), !!scenario.throttle);
 						if (scenario.throttle) assert.match(data.caveat, /rate limited/);
 						assert.deepEqual(details.messages, messages);
+						let payload = data;
 						if (scenario.spilled) {
 							assert.equal(Object.hasOwn(data, "messages"), false);
 							assert.match(data.file, /pi-slack[/\\].*-thread\.json$/);
-							assert.deepEqual(JSON.parse(readFileSync(data.file, "utf8")), messages);
+							payload = { ...data, file: JSON.parse(readFileSync(data.file, "utf8")) };
+							assert.deepEqual(payload.file, messages);
+							if (process.platform !== "win32") assert.equal(fs.statSync(data.file).mode & 0o077, 0);
+							if (raw) assert.notEqual(data.file, compactFile);
 							assert.notEqual(data.file, details.path);
 						} else {
 							assert.deepEqual(data.messages, messages);
@@ -1373,11 +1377,12 @@ test("slack_thread structured results preserve raw objects, pagination and indep
 							assert.match(details.path, /\.md$/);
 						}
 						if (raw) {
-							assert.deepEqual(data, compact, scenario.name);
+							assert.deepEqual(payload, compact, scenario.name);
 							const text = details.path ? readFileSync(details.path, "utf8") : result.content[0].text;
 							assert.equal(text, JSON.stringify(messages, null, 2));
 						} else {
-							compact = data;
+							compact = payload;
+							compactFile = data.file;
 							if (scenario.name === "inline") assert.equal(result.content[0].text, "U1 | 1.1 | body\n\ncomplete: true");
 						}
 					});
@@ -1456,6 +1461,18 @@ test("slack_search structured results preserve matches, paging and independent s
 					}
 				});
 				assert.equal(calls, 1, "search fetches exactly one page");
+			}
+			if (process.platform !== "win32") {
+				await withEnvToken("TMPDIR", cwd, async () => {
+					const dir = join(cwd, "pi-slack");
+					mkdirSync(dir);
+					chmodSync(dir, 0o777);
+					await withFakeFetch({ "auth.test": () => ({ ok: true, team_id: "T-typed-search" }),
+						"search.messages": () => ({ ok: true, messages: { matches: [{ ...small, evolving: "x".repeat(33000) }] } }) }, async () => {
+						await assert.rejects(tool.execute("unsafe", { query: "hello" }, undefined, () => {}, undefined as never), /Unsafe Slack spill directory/);
+						assert.deepEqual(fs.readdirSync(dir), []);
+					});
+				});
 			}
 			for (const match of [{ ts: "1" }, { text: "missing ts" }]) {
 				assert.equal(Value.Check(schema, { matches: [match], total: 1, page: 1, page_count: 1 }), false);

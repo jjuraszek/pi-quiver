@@ -12,9 +12,7 @@ import { formatSize, getAgentDir, type ExtensionAPI, type ExtensionContext, type
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
 import type { JsonValue } from "@earendil-works/pi-ai";
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
 	defaultApiCall,
@@ -24,6 +22,7 @@ import {
 	defaultUploadBytes,
 	INLINE_MAX_BYTES,
 	INLINE_MAX_LINES,
+	writeSpill,
 	buildPolicyBlock,
 	discoverRepoRoot,
 	resolveSlackConfig,
@@ -92,12 +91,7 @@ function structuredMessages(messages: Record<string, unknown>[], slug: string): 
 		// These are raw JSON objects from Slack's transport, not a projected message subset.
 		return { messages: messages as JsonValue[] };
 	}
-	const hash = createHash("sha256").update(json).digest("hex").slice(0, 8);
-	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
-	const file = join(dir, `${Date.now()}-${hash}-${slug}.json`);
-	writeFileSync(file, json, "utf8");
-	return { file };
+	return { file: writeSpill(json, `${slug}.json`) };
 }
 
 const IDENTITY = Type.Union([Type.Literal("user"), Type.Literal("bot")], {
