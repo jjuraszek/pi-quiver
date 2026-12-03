@@ -536,9 +536,9 @@ export function gateOutput(text: string, slug: string): { output: string; spille
 
 	const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
 	const dir = join(tmpdir(), "pi-slack");
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const path = join(dir, `${Date.now()}-${hash}-${slug}.md`);
-	writeFileSync(path, text, "utf8");
+	writeFileSync(path, text, { encoding: "utf8", mode: 0o600 });
 
 	let preview = text.split("\n").slice(0, PREVIEW_MAX_LINES).join("\n");
 	if (Buffer.byteLength(preview, "utf8") > PREVIEW_MAX_BYTES) {

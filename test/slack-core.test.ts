@@ -750,6 +750,7 @@ test("gateOutput: text over INLINE_MAX_BYTES spills to tmpdir/pi-slack with a bo
 	assert.ok(result.path!.startsWith(join(tmpdir(), "pi-slack")));
 	assert.ok(Buffer.byteLength(result.output, "utf8") <= PREVIEW_MAX_BYTES + 200);
 	assert.ok(result.output.split("\n").length <= PREVIEW_MAX_LINES + 5);
+	if (process.platform !== "win32") assert.equal(lstatSync(result.path!).mode & 0o077, 0, "spill file is private");
 	const full = readFileSync(result.path!, "utf8");
 	assert.equal(full, big);
 });
