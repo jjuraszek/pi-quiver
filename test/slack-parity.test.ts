@@ -58,6 +58,7 @@ test("registered Slack parameters, CLI flags and documented counterparts agree",
 	const table = docs.split(/^### Parity with the pi tools$/m)[1]?.split(/^##+ /m)[0] ?? "";
 	const rows = table.split("\n").filter(line => line.startsWith("| ")).map(line => line.split("|").map(cell => cell.trim()));
 	for (const def of defs) {
+		assert.ok(Object.keys(tools[def.name]).length > 0, `${def.name} has no mapped CLI command`);
 		for (const [command, parameters] of Object.entries(tools[def.name])) {
 			assert.deepEqual(Object.keys(parameters).sort(), Object.keys((def.parameters as TObject).properties).sort(), def.name);
 			assert.ok(rows.some(([, tool, commands]) => tool === `\`${def.name}\`` && commands.split(", ").includes(`\`${command}\``)), `${def.name} documents ${command}`);
