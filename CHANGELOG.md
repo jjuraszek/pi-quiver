@@ -5,7 +5,7 @@ one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
 ## Unreleased
 
-- The Slack CLI adds `update`, `delete`, `pin`, `upload`, `thread`, `search`, `download`, and `cache-refresh`. Channel and user targets accept names as well as IDs. In `post`, `reply`, and `dm` text, `@name` now mentions a matching workspace user; write `\@name` to keep it literal. During target lookup or cache refresh, the pi tools and the CLI report `unexpected_response` if a parsed channel or user list page they read lacks its list array, a record's name or ID is not a non-empty string, or a paging cursor is present but is not a string. They skip users marked `deleted` without checking their name or ID. A failed mention lookup warns without stopping the send. The pi tools and the CLI look up channels and users named like object members (such as `constructor`) as names. (#51)
+- The Slack CLI adds `update`, `delete`, `pin`, `upload`, `thread`, `search`, `download`, and `cache-refresh`. Channel and user targets accept names as well as IDs. In `post`, `reply`, and `dm` text, `@name` now mentions a matching workspace user; write `\@name` to keep it literal. During target lookup or cache refresh, the pi tools and the CLI report `unexpected_response` if a parsed channel or user list page they read lacks its list array, a record's name or ID is not a non-empty string, or a paging cursor is present but is not a string. They skip users marked `deleted` without checking their name or ID. A failed mention lookup does not stop the send. The pi tools and the CLI look up channels and users named like object members (such as `constructor`) as names. (#51)
 
 ## v6.18.1 - 2026-12-01
 
