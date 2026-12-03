@@ -69,7 +69,7 @@ network call. Version prints the package version.
 `--raw`, `--no-unfurl`, `--token-from-env`, and `--dry-run` take no value; extra
 values after them are usage errors.
 
-Quote channel names in the shell: `--channel '#general'`. Lookup uses the saved workspace names first, then scans Slack with the acting token and saves the hit. A missing, ambiguous or failed target lookup exits 4 without sending. A user target opens a DM with that token; use the DM's `D...` ID and the same `--as` for a follow-up `update`, `delete` or `pin`. Addressing the same user under the other identity opens a different conversation. Only the identity that posted a message can edit or delete it.
+Quote channel names in the shell: `--channel '#general'`. Lookup uses the saved workspace names first, then scans Slack with the acting token and saves the hit. Missing or ambiguous targets and Slack, HTTP or network errors during target lookup exit 4 without sending. If the lookup returns a success status but the body is not JSON (for example, HTTP 200 with an HTML page), the CLI exits 1 with empty stdout and sends nothing. A user target opens a DM with that token; use the DM's `D...` ID and the same `--as` for a follow-up `update`, `delete` or `pin`. Addressing the same user under the other identity opens a different conversation. Only the identity that posted a message can edit or delete it.
 
 In post headlines and detail, replies, DMs and edits, a unique `@name` becomes a Slack mention. Use `\@name` for literal text. `@here`, `@channel` and `@everyone` pass through as typed. A missing or ambiguous mention or a lookup failure leaves the name literal and warns on stderr without stopping the send. Block Kit blocks, upload comments and canvas markdown are not rewritten. `--dry-run` never looks up targets or mentions.
 
@@ -161,7 +161,7 @@ to stderr and are nonfatal.
 | Exit | Meaning | Stdout |
 |---|---|---|
 | 0 | Command succeeded, including a send with a permalink warning | Command result; empty for dry-run (or help/version output) |
-| 1 | Local runtime error, such as an unreadable `.env` or an unwritable cache path during target lookup | Empty |
+| 1 | Runtime error before a mutating request, such as an unreadable `.env`, an unwritable cache path or a target lookup that returns an HTTP success status with a non-JSON body | Empty |
 | 2 | Usage error: missing/unknown flags, exclusive inputs, invalid identity/headline, unreadable files, invalid blocks JSON/shape, empty message text, or invalid dry-run plain-text size | Empty |
 | 3 | No token for the requested identity, including credential-command failure | Empty |
 | 4 | Definitive failure: Slack rejection, lookup or read failure (including `transport`), unusable download directory (`invalid_dir`), `text_too_long`, exhausted rate-limit retry, HTTP error, or `detail_failed` | `error=<code>`, preceded by `ts=<parent ts>` when a parent landed |
