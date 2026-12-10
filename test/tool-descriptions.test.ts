@@ -11,9 +11,29 @@ import fetchExtension from "../extensions/fetch.ts";
 import slackExtension from "../extensions/slack.ts";
 
 // The host's catalog builder is internal, so resolve it beside its public SDK entry point.
-const { createCodemodeDescription, getCodemodeCallableTools, toCodemodeDeclaration } = await import(new URL(
+const codemodeTool = await import(new URL(
 	"./extensions/codemode/tool.js", import.meta.resolve("@earendil-works/pi-coding-agent"),
 ).href);
+const { getCodemodeCallableTools, toCodemodeDeclaration } = codemodeTool;
+
+// Pi 1.9 replaced createCodemodeDescription with createCodemodeSection; in 1.9, mode "only" inlines
+// active direct tools unconditionally, so mark catalog tools as "codemode" to apply the token budget.
+function renderCatalog(
+	catalogTools: ToolDefinition[],
+	guidelines: Map<string, string[]>,
+	inlineBudget: number,
+): string {
+	if (typeof codemodeTool.createCodemodeDescription === "function") {
+		return codemodeTool.createCodemodeDescription(catalogTools, { guidelines, inlineBudget });
+	}
+	const active = new Set(catalogTools.map((tool) => tool.name));
+	const budgeted = catalogTools.map((tool) => ({
+		...tool,
+		exposure: "codemode" as const,
+		promptGuidelines: guidelines.get(tool.name),
+	}));
+	return codemodeTool.createCodemodeSection(budgeted, active, "on", inlineBudget) ?? "";
+}
 
 // Post-diet measurements plus ~10% headroom; growth past these ceilings fails.
 const CEILINGS = { doc_to_md: 8200, slack_post: 5550, slack_update: 4100 };
@@ -76,16 +96,18 @@ test("production tool descriptions", async (t) => {
 	await t.test("default-mode catalog lists every non-direct tool at inlineBudget 3000", () => {
 		const nonDirect = tools.filter((tool) => tool.exposure !== undefined && tool.exposure !== "direct");
 		assert.deepEqual(nonDirect.map((tool) => tool.name), ["slack_cache_refresh"]);
-		const catalog = createCodemodeDescription(nonDirect, { guidelines, inlineBudget: 3000 });
+		const catalog = renderCatalog(nonDirect, guidelines, 3000);
 		const listed = [...catalog.matchAll(/^### `([^`]+)`$/gm)].map((match) => match[1]);
 		for (const tool of nonDirect) assert.ok(listed.includes(tool.name), `${tool.name} is not listed`);
 	});
 
 	await t.test("mode-only catalog stays within inlineBudget and omits only the sections that do not fit", (t) => {
-		const catalog: string = createCodemodeDescription(tools, { guidelines, inlineBudget: 3000 });
+		const catalog = renderCatalog(tools, guidelines, 3000);
 		const listed = [...catalog.matchAll(/^### `([^`]+)`$/gm)].map((match) => match[1]);
-		// The host charges each heading plus trimmed sample, not the preamble or section separators.
-		const cost = catalog.split(/(?=^### `)/m).slice(1)
+		// The host charges each heading plus trimmed sample, not the preamble, trailing index, or separators.
+		const cost = catalog.replace(/\nTools scripts can call:.*$/s, "")
+			.split(/(?=^### `)/m)
+			.filter((section) => section.startsWith("### `"))
 			.reduce((total, section) => total + Math.ceil(section.trimEnd().length / 4), 0);
 		assert.ok(cost <= 3000, `listed sections cost ${cost} tokens exceeds inlineBudget 3000`);
 		for (const name of ["fetch", "slack_thread", "slack_search", "slack_cache_refresh"]) {
