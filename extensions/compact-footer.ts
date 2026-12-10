@@ -60,9 +60,13 @@ export interface WorktreeRecord {
 
 export function canonicalPath(targetPath: string): string {
 	try {
-		return realpathSync(targetPath);
+		return typeof realpathSync.native === "function" ? realpathSync.native(targetPath) : realpathSync(targetPath);
 	} catch {
-		return resolve(targetPath);
+		try {
+			return realpathSync(targetPath);
+		} catch {
+			return resolve(targetPath);
+		}
 	}
 }
 
@@ -229,6 +233,7 @@ export class WorktreeTracker {
 	knownLinkedRoots = new Set<string>();
 	explicitSelection: WorktreeRecord | null = null;
 	passiveWorktree: WorktreeRecord | null = null;
+	private explicitFallbackBranch: string | null = null;
 
 	reset(cwd: string): void {
 		this.clear();
@@ -264,6 +269,7 @@ export class WorktreeTracker {
 		this.knownLinkedRoots.clear();
 		this.explicitSelection = null;
 		this.passiveWorktree = null;
+		this.explicitFallbackBranch = null;
 	}
 
 	getActiveRecord(): WorktreeRecord | null {
@@ -298,21 +304,26 @@ export class WorktreeTracker {
 			(info !== null && !info.isLinkedWorktree && info.commonGitDir === this.sessionCommonGitDir) ||
 			(this.sessionPrimaryRoot !== null && canonResolved === this.sessionPrimaryRoot);
 
+		const liveBranch = info?.branch ?? null;
+		const liveDetached = info?.detached ?? false;
+		const fallbackBranch = liveBranch === null && !liveDetached ? parsed.branch : null;
+		this.explicitFallbackBranch = fallbackBranch;
+
 		this.passiveWorktree = null;
 		if (isPrimary) {
 			this.explicitSelection = {
 				kind: "primary",
 				path: info?.worktreeRoot ?? this.sessionPrimaryRoot ?? canonResolved,
-				branch: info?.branch ?? parsed.branch,
-				detached: info?.detached ?? false,
+				branch: liveBranch ?? fallbackBranch,
+				detached: liveDetached,
 				worktreeName: null,
 			};
 		} else {
 			this.explicitSelection = {
 				kind: "linked",
 				path: info?.worktreeRoot ?? canonResolved,
-				branch: info?.branch ?? parsed.branch,
-				detached: info?.detached ?? false,
+				branch: liveBranch ?? fallbackBranch,
+				detached: liveDetached,
 				worktreeName: info?.worktreeName ?? (basename(resolvedPath) || null),
 			};
 			if (info?.isLinkedWorktree) {
@@ -374,19 +385,28 @@ export class WorktreeTracker {
 	refreshActiveMetadata(): boolean {
 		let changed = false;
 
-		const refreshRecord = (rec: WorktreeRecord | null): WorktreeRecord | null => {
+		const refreshRecord = (rec: WorktreeRecord | null, isExplicit: boolean): WorktreeRecord | null => {
 			if (!rec) return null;
 			try {
 				if (!existsSync(rec.path) || !existsSync(join(rec.path, ".git"))) {
+					if (isExplicit) this.explicitFallbackBranch = null;
 					changed = true;
 					return null;
 				}
 				const info = inspectGitWorktree(rec.path);
 				if (!info) return rec;
+				let branch = info.branch;
+				if (isExplicit) {
+					if (info.branch !== null || info.detached) {
+						this.explicitFallbackBranch = null;
+					} else if (this.explicitFallbackBranch !== null) {
+						branch = this.explicitFallbackBranch;
+					}
+				}
 				const next: WorktreeRecord = {
 					kind: info.isLinkedWorktree ? "linked" : "primary",
 					path: rec.path,
-					branch: info.branch,
+					branch,
 					detached: info.detached,
 					worktreeName: info.isLinkedWorktree ? info.worktreeName : null,
 				};
@@ -400,8 +420,8 @@ export class WorktreeTracker {
 			return rec;
 		};
 
-		this.explicitSelection = refreshRecord(this.explicitSelection);
-		this.passiveWorktree = refreshRecord(this.passiveWorktree);
+		this.explicitSelection = refreshRecord(this.explicitSelection, true);
+		this.passiveWorktree = refreshRecord(this.passiveWorktree, false);
 
 		if (this.startupInfo?.isLinkedWorktree && this.startupCwd) {
 			try {
@@ -831,12 +851,23 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 	let cachedContextUsage: { percent: number | null; contextWindow: number } | undefined;
 	let cachedUsageKey: string | null = null;
 	let cachedUsagePrefix: UsagePrefixData | null = null;
+	let cachedSessionNameValid = false;
+	let cachedSessionNameId = "";
+	let cachedSessionNameManager: unknown = null;
+	let cachedSessionName: string | undefined;
 
-	const invalidateCache = () => {
+	const invalidateMetricsCache = () => {
 		cachedContextKey = null;
 		cachedContextUsage = undefined;
 		cachedUsageKey = null;
 		cachedUsagePrefix = null;
+	};
+
+	const invalidateSessionNameCache = () => {
+		cachedSessionNameValid = false;
+		cachedSessionNameId = "";
+		cachedSessionNameManager = null;
+		cachedSessionName = undefined;
 	};
 
 	const stopRefreshTimer = () => {
@@ -878,7 +909,8 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		stopRefreshTimer();
-		invalidateCache();
+		invalidateMetricsCache();
+		invalidateSessionNameCache();
 		activeTui = null;
 
 		if (ctx.mode !== "tui") {
@@ -927,7 +959,7 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 					}
 				},
 				invalidate() {
-					invalidateCache();
+					invalidateMetricsCache();
 				},
 				render(width: number): string[] {
 					const currentCtx = activeCtx ?? ctx;
@@ -939,6 +971,12 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 						getSessionName: () => string | undefined;
 					};
 					const sessionId = typeof sm.getSessionId === "function" ? sm.getSessionId() : "";
+					if (!cachedSessionNameValid || cachedSessionNameId !== sessionId || cachedSessionNameManager !== sm) {
+						cachedSessionName = sm.getSessionName();
+						cachedSessionNameValid = true;
+						cachedSessionNameId = sessionId;
+						cachedSessionNameManager = sm;
+					}
 					const leafId = sm.getLeafId() ?? "";
 					const hasEntryCount = typeof sm.getEntryCount === "function";
 					const entryCount = hasEntryCount ? sm.getEntryCount!() : -1;
@@ -1007,7 +1045,7 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 						worktreeName,
 						branch,
 						detached,
-						sessionName: sm.getSessionName(),
+						sessionName: cachedSessionName,
 						contextUsage: cachedContextUsage,
 						showUsagePrefix: config.showUsagePrefix,
 						usagePrefix,
@@ -1022,15 +1060,21 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 		});
 	});
 
-	const onContextChange = (_event: unknown, ctx: ExtensionContext) => {
+	const onMetricsChange = (_event: unknown, ctx: ExtensionContext) => {
 		if (!active || ctx.mode !== "tui") return;
 		activeCtx = ctx;
-		invalidateCache();
+		invalidateMetricsCache();
 		activeTui?.requestRender();
 	};
-	pi.on("session_info_changed", onContextChange);
-	pi.on("model_select", onContextChange);
-	pi.on("thinking_level_select", onContextChange);
+	pi.on("session_info_changed", (_event, ctx) => {
+		if (!active || ctx.mode !== "tui") return;
+		activeCtx = ctx;
+		invalidateMetricsCache();
+		invalidateSessionNameCache();
+		activeTui?.requestRender();
+	});
+	pi.on("model_select", onMetricsChange);
+	pi.on("thinking_level_select", onMetricsChange);
 
 	pi.on("tool_result", (event, ctx) => {
 		if (!active || ctx.mode !== "tui") return;
@@ -1049,7 +1093,8 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 		activeCtx = null;
 		activeTui = null;
 		pendingEvent = null;
-		invalidateCache();
+		invalidateMetricsCache();
+		invalidateSessionNameCache();
 		tracker.clear();
 	});
 }

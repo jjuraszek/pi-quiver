@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import compactFooter, {
 	DEFAULT_CONFIG,
 	WorktreeTracker,
+	canonicalPath,
 	coerce,
 	computeUsagePrefixData,
 	inspectGitWorktree,
@@ -452,6 +453,8 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 	await withTempSettings(undefined, { quiver: { compactFooter: { enabled: true, showUsagePrefix: true } } }, async (projectDir) => {
 		let ctxCalls = 0;
 		let entryCalls = 0;
+		let sessionNameCalls = 0;
+		let currentSessionName: string | undefined;
 		const h = createHarness({
 			cwd: projectDir,
 			branch: "main",
@@ -467,23 +470,51 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 			entryCalls += 1;
 			return [];
 		};
+		h.ctx.sessionManager.getSessionName = () => {
+			sessionNameCalls += 1;
+			return currentSessionName;
+		};
 
 		compactFooter(h.pi);
 		await h.emitHook("session_start", { reason: "startup" });
 		const factory = h.setFooterCalls[0] as any;
 		const component = factory(h.tui, h.theme, h.footerData);
 
-		component.render(120);
+		const firstRender = component.render(120);
 		component.render(120);
 		component.render(48);
 		assert.equal(ctxCalls, 1, "unchanged frames should reuse cached contextUsage");
 		assert.equal(entryCalls, 1, "unchanged frames should reuse cached usage totals");
+		assert.equal(sessionNameCalls, 1, "unchanged frames should reuse cached undefined sessionName");
+		assert.ok(!firstRender[0].includes("• "), "unnamed session should not render session separator");
 
 		await h.emitHook("model_select");
 		assert.equal(h.getRenderRequests(), 1);
 		component.render(120);
-		assert.equal(ctxCalls, 2, "model_select should invalidate cache");
+		assert.equal(ctxCalls, 2, "model_select should invalidate metrics cache");
 		assert.equal(entryCalls, 2);
+		assert.equal(sessionNameCalls, 1, "model_select should not re-scan session name");
+
+		await h.emitHook("thinking_level_select");
+		assert.equal(h.getRenderRequests(), 2);
+		component.render(120);
+		assert.equal(ctxCalls, 3, "thinking_level_select should invalidate metrics cache");
+		assert.equal(entryCalls, 3);
+		assert.equal(sessionNameCalls, 1, "thinking_level_select should not re-scan session name");
+
+		component.invalidate();
+		component.render(120);
+		assert.equal(ctxCalls, 4, "invalidate() should invalidate metrics cache");
+		assert.equal(entryCalls, 4);
+		assert.equal(sessionNameCalls, 1, "invalidate() should not re-scan session name");
+
+		currentSessionName = "Renamed session";
+		await h.emitHook("session_info_changed");
+		assert.equal(h.getRenderRequests(), 3);
+		const renamedRender = component.render(120);
+		component.render(120);
+		assert.equal(sessionNameCalls, 2, "session_info_changed should refresh cached sessionName once");
+		assert.ok(renamedRender[0].includes("• Renamed session"), `expected updated session name: ${renamedRender[0]}`);
 
 		component.dispose?.();
 		await h.emitHook("session_shutdown");
@@ -586,7 +617,7 @@ test("enabled footer follows early and live worktree events and stops refreshing
 		const metadata = join(root, "metadata");
 		execFileSync("git", ["init", "-q", "-b", "main", "--separate-git-dir", metadata, separate]);
 		assert.deepEqual(inspectGitWorktree(separate), {
-			worktreeRoot: realpathSync(separate), commonGitDir: realpathSync(metadata), isLinkedWorktree: false,
+			worktreeRoot: canonicalPath(separate), commonGitDir: canonicalPath(metadata), isLinkedWorktree: false,
 			worktreeName: null, branch: "main", detached: false,
 		});
 
@@ -595,18 +626,18 @@ test("enabled footer follows early and live worktree events and stops refreshing
 		execFileSync("git", ["-C", primary, "worktree", "add", "-q", nested, "-b", "nested"]);
 		const bash = { toolName: "bash", isError: false, input: { command: 'git -C "$ROOT" worktree add "$ROOT/.worktrees/$NAME" -b "$BRANCH"' } };
 		tracker.onToolResult(bash);
-		assert.equal(tracker.getActiveRecord()?.path, realpathSync(nested));
+		assert.equal(tracker.getActiveRecord()?.path, canonicalPath(nested));
 		for (const branch of ["sibling", "other"]) {
 			execFileSync("git", ["-C", primary, "worktree", "add", "-q", "-b", branch, join(root, branch)]);
 		}
 		tracker.onToolResult(bash);
-		assert.equal(tracker.getActiveRecord()?.path, realpathSync(nested));
+		assert.equal(tracker.getActiveRecord()?.path, canonicalPath(nested));
 		tracker.onToolResult({ toolName: "write", input: { path: join(sibling, "file") } });
-		assert.equal(tracker.getActiveRecord()?.path, realpathSync(sibling));
+		assert.equal(tracker.getActiveRecord()?.path, canonicalPath(sibling));
 		const metadataFile = join(primary, ".git", "worktrees", "sibling", "note");
 		writeFileSync(metadataFile, "note");
 		tracker.onToolResult({ toolName: "write", input: { path: metadataFile } });
-		assert.equal(tracker.getActiveRecord()?.path, realpathSync(sibling));
+		assert.equal(tracker.getActiveRecord()?.path, canonicalPath(sibling));
 		tracker.onToolResult({ toolName: "edit", input: { path: join(primary, "file") } });
 		assert.equal(tracker.getActiveRecord(), null);
 
@@ -673,6 +704,61 @@ test("primary branch badge follows the live provider when the branch disappears"
 		component.dispose();
 		await h.emitHook("session_shutdown");
 	});
+});
+
+test("explicit fallback branch survives refresh timer tick until live branch or detachment", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	await withTempSettings({ quiver: { compactFooter: true } }, undefined, async (cwd) => {
+		mkdirSync(join(cwd, ".git"));
+		writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/.invalid\n");
+		const h = createHarness({ cwd, branch: null });
+		compactFooter(h.pi);
+		await h.emitHook("session_start");
+		const component = (h.setFooterCalls[0] as any)(h.tui, h.theme, h.footerData);
+
+		h.pi.events.emit("workspace:worktree", { path: cwd, branch: "release" });
+		assert.equal(basename(component.render(1024)[0]), `${basename(cwd)} (release)`);
+
+		t.mock.timers.tick(2000);
+		assert.equal(basename(component.render(1024)[0]), `${basename(cwd)} (release)`);
+
+		const rendersBefore = h.getRenderRequests();
+		writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/hotfix\n");
+		t.mock.timers.tick(2000);
+		assert.ok(h.getRenderRequests() > rendersBefore);
+		assert.equal(basename(component.render(1024)[0]), `${basename(cwd)} (hotfix)`);
+
+		writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/.invalid\n");
+		h.pi.events.emit("workspace:worktree", { path: cwd, branch: "release" });
+		t.mock.timers.tick(2000);
+		assert.equal(basename(component.render(1024)[0]), `${basename(cwd)} (release)`);
+
+		writeFileSync(join(cwd, ".git", "HEAD"), `${"b".repeat(40)}\n`);
+		t.mock.timers.tick(2000);
+		assert.equal(basename(component.render(1024)[0]), `${basename(cwd)} (detached)`);
+
+		component.dispose();
+		await h.emitHook("session_shutdown");
+	});
+});
+
+test("canonicalPath prefers realpathSync.native and falls back to realpathSync and path.resolve", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "compact-footer-canon-"));
+	try {
+		const nativeMock = t.mock.method(realpathSync, "native", () => "C:\\Users\\runneradmin\\repo");
+		assert.equal(canonicalPath("C:\\Users\\RUNNER~1\\repo"), "C:\\Users\\runneradmin\\repo");
+		assert.equal(nativeMock.mock.callCount(), 1);
+
+		nativeMock.mock.mockImplementation(() => {
+			throw new Error("ENOSYS");
+		});
+		assert.equal(canonicalPath(dir), realpathSync(dir));
+
+		const missing = join(dir, "does-not-exist", "..", "target");
+		assert.equal(canonicalPath(missing), resolve(missing));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("non-TUI modes make no footer changes and complete without error", async () => {
