@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import compactFooter, {
@@ -200,6 +200,20 @@ test("default-off and opt-in prefix-hidden lifecycle", async () => {
 	}
 });
 
+test("malformed-only settings warn once across sessions and leave the footer off", async () => {
+	await withTempSettings(undefined, { quiver: { compactFooter: "yes" } }, async (cwd) => {
+		for (const expectedWarnings of [1, 0]) {
+			const h = createHarness({ cwd });
+			compactFooter(h.pi);
+			await h.emitHook("session_start");
+			assert.equal(h.notifications.length, expectedWarnings);
+			if (expectedWarnings) assert.equal(h.notifications[0][1], "warning");
+			assert.equal(h.setFooterCalls.length, 0);
+			await h.emitHook("session_shutdown");
+		}
+	});
+});
+
 test("showUsagePrefix opt-back, session accounting, coercion, and disabling restores built-in footer", async () => {
 	// Malformed layer warns and preserves inherited global config
 	await withTempSettings(
@@ -324,6 +338,12 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 			["context-prune", "pruned 12 tools\n(48k saved)"],
 		]),
 	};
+
+	for (const width of [5, 19]) {
+		for (const line of renderCompactFooterLines({ ...baseInput, width })) {
+			assert.ok(visibleWidth(line) <= width, `line exceeded ${width} cols: ${line}`);
+		}
+	}
 
 	const lines48 = renderCompactFooterLines({ ...baseInput, width: 48 });
 	assert.equal(lines48.length, 3);
@@ -567,6 +587,7 @@ test("enabled footer follows early and live worktree events and stops refreshing
 		}
 
 		for (const early of [false, true]) {
+			if (early) execFileSync("git", ["-C", sibling, "checkout", "-q", "--detach"]);
 			const h = createHarness({ cwd: early ? primary : nested, branch: "main" });
 			compactFooter(h.pi);
 			const select = (path: string) => h.pi.events.emit("workspace:worktree", { path });
@@ -606,7 +627,13 @@ test("primary branch badge follows the live provider when the branch disappears"
 		const named = component.render(1024)[0];
 		assert.match(named, / \(main\)$/);
 		h.footerData.getGitBranch = () => null;
-		assert.equal(component.render(1024)[0], named.slice(0, -" (main)".length));
+		const pathOnly = named.slice(0, -" (main)".length);
+		assert.equal(component.render(1024)[0], pathOnly);
+		for (const [head, badge] of [["a".repeat(40), " (detached)"], ["ref: refs/heads/.invalid", ""]]) {
+			writeFileSync(join(cwd, ".git", "HEAD"), `${head}\n`);
+			h.pi.events.emit("workspace:worktree", { path: cwd });
+			assert.equal(basename(component.render(1024)[0]), basename(cwd) + badge);
+		}
 		component.dispose();
 		await h.emitHook("session_shutdown");
 	});
