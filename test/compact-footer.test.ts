@@ -362,6 +362,18 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 	assert.ok(lines120[1].includes("(anthropic) claude-sonnet-4-5 • high"), `provider + model + thinking expected at 120 cols: ${lines120[1]}`);
 	assert.ok(lines120[2].includes("pruned 12 tools (48k saved)"), `sanitized status expected at 120 cols: ${lines120[2]}`);
 
+	const [primary48] = renderCompactFooterLines({
+		...baseInput,
+		width: 48,
+		cwd: join(homeDir, "repos", "primary-checkout-with-a-very-long-basename"),
+		isLinkedWorktree: false,
+		worktreeName: null,
+		branch: "main",
+		sessionName: "Audit footer layout",
+	});
+	assert.ok(visibleWidth(primary48) <= 48, `line exceeded 48 cols: ${primary48}`);
+	assert.match(primary48, /^primary-.* \(main\) • Audit/);
+
 	// Long directory + long branch + long session at 48 columns keeps all three readable
 	const longLines48 = renderCompactFooterLines({
 		...baseInput,
