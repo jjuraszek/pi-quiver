@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -582,9 +582,33 @@ test("enabled footer follows early and live worktree events and stops refreshing
 		const sibling = join(root, "sibling");
 		execFileSync("git", ["init", "-q", "-b", "release", primary]);
 		execFileSync("git", ["-C", primary, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "commit", "-qm", "init", "--allow-empty"]);
-		for (const [dir, branch] of [[nested, "nested"], [sibling, "sibling"]]) {
-			execFileSync("git", ["-C", primary, "worktree", "add", "-q", "-b", branch, dir]);
+		const separate = join(root, "separate");
+		const metadata = join(root, "metadata");
+		execFileSync("git", ["init", "-q", "-b", "main", "--separate-git-dir", metadata, separate]);
+		assert.deepEqual(inspectGitWorktree(separate), {
+			worktreeRoot: realpathSync(separate), commonGitDir: realpathSync(metadata), isLinkedWorktree: false,
+			worktreeName: null, branch: "main", detached: false,
+		});
+
+		const tracker = new WorktreeTracker();
+		tracker.reset(primary);
+		execFileSync("git", ["-C", primary, "worktree", "add", "-q", nested, "-b", "nested"]);
+		const bash = { toolName: "bash", isError: false, input: { command: 'git -C "$ROOT" worktree add "$ROOT/.worktrees/$NAME" -b "$BRANCH"' } };
+		tracker.onToolResult(bash);
+		assert.equal(tracker.getActiveRecord()?.path, realpathSync(nested));
+		for (const branch of ["sibling", "other"]) {
+			execFileSync("git", ["-C", primary, "worktree", "add", "-q", "-b", branch, join(root, branch)]);
 		}
+		tracker.onToolResult(bash);
+		assert.equal(tracker.getActiveRecord()?.path, realpathSync(nested));
+		tracker.onToolResult({ toolName: "write", input: { path: join(sibling, "file") } });
+		assert.equal(tracker.getActiveRecord()?.path, realpathSync(sibling));
+		const metadataFile = join(primary, ".git", "worktrees", "sibling", "note");
+		writeFileSync(metadataFile, "note");
+		tracker.onToolResult({ toolName: "write", input: { path: metadataFile } });
+		assert.equal(tracker.getActiveRecord()?.path, realpathSync(sibling));
+		tracker.onToolResult({ toolName: "edit", input: { path: join(primary, "file") } });
+		assert.equal(tracker.getActiveRecord(), null);
 
 		for (const early of [false, true]) {
 			if (early) execFileSync("git", ["-C", sibling, "checkout", "-q", "--detach"]);
@@ -598,6 +622,10 @@ test("enabled footer follows early and live worktree events and stops refreshing
 			assert.ok(identity().endsWith(join("primary", ".worktrees", "nested") + " (wt:nested)"));
 			select(sibling);
 			assert.ok(identity().endsWith("sibling (wt:sibling)"));
+			for (const payload of [null, "invalid", { path: 42 }, { path: " " }]) {
+				h.pi.events.emit("workspace:worktree", payload);
+				assert.ok(identity().endsWith("sibling (wt:sibling)"));
+			}
 			select(primary);
 			assert.ok(identity().endsWith("primary (release)"));
 			select(sibling);
@@ -613,6 +641,12 @@ test("enabled footer follows early and live worktree events and stops refreshing
 			if (early) await h.emitHook("session_shutdown");
 			else component.dispose();
 		}
+
+		tracker.applyExplicitEvent({ path: nested });
+		const head = join(primary, ".git", "worktrees", "nested", "HEAD");
+		rmSync(head);
+		mkdirSync(head);
+		assert.doesNotThrow(() => tracker.refreshActiveMetadata());
 	});
 });
 
