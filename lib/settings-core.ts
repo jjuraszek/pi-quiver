@@ -43,6 +43,7 @@ export const QUIVER_CONFIG_KEYS: Record<string, readonly string[]> = {
 	slack: ["enabled", "cachePath", "policyPath", "userTokenEnv", "userTokenCommand", "userTokenCommandTimeoutSeconds", "botTokenEnv", "uploadThresholdChars"],
 	docToMd: DOC_TO_MD_OPTIONS.filter((o) => o.settable).map((o) => o.key),
 	messageTimestamps: ["footer", "transcript"],
+	compactFooter: ["enabled", "showUsagePrefix"],
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
