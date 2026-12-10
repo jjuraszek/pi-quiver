@@ -3,7 +3,7 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
-## Unreleased
+## v6.20.0 - 2026-12-10
 
 - `compact-footer` adds an opt-in terminal footer (`quiver.compactFooter`, off by default) that omits the token, cache hit rate, and session cost prefix while keeping context usage (`%/window`), active worktree/branch, session name, model/thinking, and shared extension statuses readable at 48-column widths. Set `quiver.compactFooter.showUsagePrefix` to `true` to opt back into the usage/cost prefix; disabling restores pi's built-in footer on the next session. (#53)
 
