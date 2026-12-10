@@ -622,6 +622,8 @@ test("enabled footer follows early and live worktree events and stops refreshing
 			assert.ok(identity().endsWith(join("primary", ".worktrees", "nested") + " (wt:nested)"));
 			select(sibling);
 			assert.ok(identity().endsWith("sibling (wt:sibling)"));
+			select(separate);
+			assert.ok(identity().endsWith("sibling (wt:sibling)"));
 			for (const payload of [null, "invalid", { path: 42 }, { path: " " }]) {
 				h.pi.events.emit("workspace:worktree", payload);
 				assert.ok(identity().endsWith("sibling (wt:sibling)"));
