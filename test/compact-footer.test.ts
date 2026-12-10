@@ -3,7 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import compactFooter, { DEFAULT_CONFIG, coerce } from "../extensions/compact-footer.ts";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import compactFooter, {
+	DEFAULT_CONFIG,
+	WorktreeTracker,
+	coerce,
+	computeUsagePrefixData,
+	inspectGitWorktree,
+	listLinkedWorktrees,
+	renderCompactFooterLines,
+} from "../extensions/compact-footer.ts";
 
 interface MockHarnessOptions {
 	cwd: string;
@@ -186,6 +195,361 @@ test("default-off and opt-in prefix-hidden lifecycle", async () => {
 
 			component.dispose?.();
 			await h.emitHook("session_shutdown");
+		});
+	}
+});
+
+test("showUsagePrefix opt-back, session accounting, coercion, and disabling restores built-in footer", async () => {
+	// Malformed layer warns and preserves inherited global config
+	await withTempSettings(
+		{ quiver: { compactFooter: { enabled: true, showUsagePrefix: true } } },
+		{ quiver: { compactFooter: { enabled: "yes" } } },
+		async (projectDir) => {
+			const h = createHarness({
+				cwd: projectDir,
+				branch: "main",
+				model: { id: "claude-sonnet-4-5", provider: "anthropic", reasoning: false },
+				contextUsage: { tokens: 104_000, contextWindow: 1_000_000, percent: 10.4 },
+				isUsingOAuth: true,
+				entries: [
+					{ type: "usage", usage: { input: 1000, output: 500, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } } },
+					{
+						type: "message",
+						message: {
+							role: "assistant",
+							usage: { input: 200_000, output: 20_000, cacheRead: 1_000_000, cacheWrite: 5_000, cost: { total: 1.0 } },
+						},
+					},
+					{
+						type: "message",
+						message: {
+							role: "toolResult",
+							usage: { input: 50_000, output: 2_000, cacheRead: 200_000, cacheWrite: 1_000, cost: { total: 0.25 } },
+						},
+					},
+					{ type: "branch_summary", usage: { input: 20_000, output: 1_500, cacheRead: 300_000, cacheWrite: 2_000, cost: { total: 0.1 } } },
+					{ type: "compaction", usage: { input: 20_000, output: 1_000, cacheRead: 200_000, cacheWrite: 2_000, cost: { total: 0.146 } } },
+				],
+			});
+			compactFooter(h.pi);
+			await h.emitHook("session_start", { reason: "startup" });
+			assert.equal(h.notifications.length, 1, "malformed project layer should emit one warning");
+			assert.equal(h.setFooterCalls.length, 1, "inherited global enabled:true should stay active");
+
+			const factory = h.setFooterCalls[0] as any;
+			const component = factory(h.tui, h.theme, h.footerData);
+			const wideLines = component.render(120);
+			assert.ok(wideLines[1].includes("↑291k"), `expected ↑291k in ${wideLines[1]}`);
+			assert.ok(wideLines[1].includes("↓25k"), `expected ↓25k in ${wideLines[1]}`);
+			assert.ok(wideLines[1].includes("R1.7M"), `expected R1.7M in ${wideLines[1]}`);
+			assert.ok(wideLines[1].includes("W10k"), `expected W10k in ${wideLines[1]}`);
+			// latest assistant: cacheRead 1_000_000 / (200_000 + 1_000_000 + 5_000) = 82.987% -> 83.0%
+			assert.ok(wideLines[1].includes("CH83.0%"), `expected CH83.0% in ${wideLines[1]}`);
+			assert.ok(wideLines[1].includes("$1.506 (sub)"), `expected $1.506 (sub) in ${wideLines[1]}`);
+			assert.ok(wideLines[1].includes("10.4%/1.0M"), `expected 10.4%/1.0M in ${wideLines[1]}`);
+			for (const line of wideLines) assert.ok(visibleWidth(line) <= 120);
+
+			// At 48 columns with opt-back prefix, %/window is still never clipped
+			const narrowLines = component.render(48);
+			assert.ok(narrowLines[1].includes("10.4%/1.0M"), `expected unclipped 10.4%/1.0M at 48 cols, got: ${narrowLines[1]}`);
+			for (const line of narrowLines) assert.ok(visibleWidth(line) <= 48, `line exceeded 48 cols: ${line}`);
+
+			component.dispose?.();
+			await h.emitHook("session_shutdown");
+		},
+	);
+
+	// Cache hit rate is omitted when latest assistant has no cacheRead/cacheWrite
+	const noCache = computeUsagePrefixData([
+		{
+			type: "message",
+			message: { role: "assistant", usage: { input: 500, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } },
+		} as any,
+	]);
+	assert.equal(noCache.latestCacheHitRate, null);
+
+	// Coercion rejects non-plain objects and non-boolean fields
+	assert.equal(coerce(null), undefined);
+	assert.equal(coerce([]), undefined);
+	assert.equal(coerce("true"), undefined);
+	assert.equal(coerce({ showUsagePrefix: "yes" }), undefined);
+	assert.deepEqual(coerce({ enabled: true, showUsagePrefix: false }), { enabled: true, showUsagePrefix: false });
+
+	// Disabling compactFooter in project layer overrides global enabled:true and leaves built-in footer active
+	await withTempSettings(
+		{ quiver: { compactFooter: { enabled: true, showUsagePrefix: true } } },
+		{ quiver: { compactFooter: { enabled: false } } },
+		async (projectDir) => {
+			const h = createHarness({ cwd: projectDir });
+			compactFooter(h.pi);
+			await h.emitHook("session_start", { reason: "startup" });
+			assert.equal(h.setFooterCalls.length, 0);
+			await h.emitHook("session_shutdown");
+		},
+	);
+});
+
+test("width budgeting at 48 and 120 columns, context thresholds, statuses, and caching", async () => {
+	const taggedTheme = {
+		fg: (color: string, text: string) => `<${color}:${text}>`,
+	};
+	const plainTheme = {
+		fg: (_color: string, text: string) => text,
+	};
+
+	// 48-column and 120-column rendering in default prefix-hidden mode
+	const baseInput = {
+		theme: plainTheme,
+		cwd: "/Users/dev/repos/pi-quiver/.worktrees/compact-footer",
+		homeDir: "/Users/dev",
+		isLinkedWorktree: true,
+		worktreeName: "compact-footer",
+		branch: "compact-footer",
+		detached: false,
+		sessionName: "Add custom footer for #53",
+		contextUsage: { percent: 10.4, contextWindow: 1_000_000 },
+		showUsagePrefix: false,
+		model: { id: "claude-sonnet-4-5", provider: "anthropic", reasoning: true },
+		availableProviderCount: 2,
+		thinkingLevel: "high",
+		extensionStatuses: new Map<string, string>([
+			["message-timestamps", "2026-12-10 12:22"],
+			["pi-cohort-grand-total", "Σ$3.42"],
+			["context-prune", "pruned 12 tools\n(48k saved)"],
+		]),
+	};
+
+	const lines48 = renderCompactFooterLines({ ...baseInput, width: 48 });
+	assert.equal(lines48.length, 3);
+	for (const line of lines48) {
+		assert.ok(visibleWidth(line) <= 48, `line exceeded 48 cols (${visibleWidth(line)}): ${line}`);
+	}
+	assert.ok(lines48[0].includes("compact-footer"), `worktree name missing at 48 cols: ${lines48[0]}`);
+	assert.ok(lines48[0].includes("(wt)"), `worktree badge missing at 48 cols: ${lines48[0]}`);
+	assert.ok(lines48[0].includes("Add custom footer"), `session name missing at 48 cols: ${lines48[0]}`);
+	assert.ok(lines48[1].includes("10.4%/1.0M"), `context usage clipped at 48 cols: ${lines48[1]}`);
+	assert.ok(lines48[1].includes("claude-sonnet-4-5"), `model missing at 48 cols: ${lines48[1]}`);
+	assert.ok(lines48[1].includes("• high"), `thinking suffix missing at 48 cols: ${lines48[1]}`);
+	assert.ok(lines48[2].includes("2026-12-10 12:22"), `timestamp status clipped at 48 cols: ${lines48[2]}`);
+	assert.ok(lines48[2].includes("Σ$3.42"), `cohort total clipped at 48 cols: ${lines48[2]}`);
+	assert.ok(!lines48[2].includes("\n"), `newlines must be sanitized in line 3: ${lines48[2]}`);
+
+	// When model + provider overflows 48 cols, provider prefix drops first while keeping model and thinking
+	const providerDrop48 = renderCompactFooterLines({
+		...baseInput,
+		width: 48,
+		model: { id: "claude-opus-4-6-extended", provider: "openrouter", reasoning: true },
+		extensionStatuses: new Map(),
+	});
+	assert.ok(visibleWidth(providerDrop48[1]) <= 48);
+	assert.ok(!providerDrop48[1].includes("(openrouter)"), `provider prefix should drop first: ${providerDrop48[1]}`);
+	assert.ok(providerDrop48[1].includes("claude-opus-4-6-extended"), `model should remain intact: ${providerDrop48[1]}`);
+	assert.ok(providerDrop48[1].includes("• high"), `thinking suffix should remain intact: ${providerDrop48[1]}`);
+
+	const lines120 = renderCompactFooterLines({ ...baseInput, width: 120 });
+	assert.equal(lines120.length, 3);
+	for (const line of lines120) {
+		assert.ok(visibleWidth(line) <= 120, `line exceeded 120 cols (${visibleWidth(line)}): ${line}`);
+	}
+	assert.ok(lines120[0].includes("~/repos/pi-quiver/.worktrees/compact-footer"), `full tilde path expected at 120 cols: ${lines120[0]}`);
+	assert.ok(lines120[0].includes("(wt:compact-footer)"), `wide wt badge expected at 120 cols: ${lines120[0]}`);
+	assert.ok(lines120[1].includes("(anthropic) claude-sonnet-4-5 • high"), `provider + model + thinking expected at 120 cols: ${lines120[1]}`);
+	assert.ok(lines120[2].includes("pruned 12 tools (48k saved)"), `sanitized status expected at 120 cols: ${lines120[2]}`);
+
+	// Long directory + long branch + long session at 48 columns keeps all three readable
+	const longLines48 = renderCompactFooterLines({
+		...baseInput,
+		width: 48,
+		cwd: "/Users/dev/repos/very-long-worktree-directory-name",
+		worktreeName: "very-long-worktree-directory-name",
+		branch: "feature/very-long-branch-name",
+		sessionName: "Very long session title here",
+		extensionStatuses: new Map(),
+	});
+	assert.equal(longLines48.length, 2, "2 lines when extension statuses are empty");
+	for (const line of longLines48) {
+		assert.ok(visibleWidth(line) <= 48, `long line exceeded 48 cols (${visibleWidth(line)}): ${line}`);
+	}
+	assert.ok(longLines48[0].includes("(wt:"), `expected wt badge prefix at 48 cols: ${longLines48[0]}`);
+	assert.ok(longLines48[0].includes("• Very"), `expected session name prefix at 48 cols: ${longLines48[0]}`);
+
+	// Context thresholds and null/missing contextUsage
+	const warnLines = renderCompactFooterLines({
+		...baseInput,
+		width: 80,
+		theme: taggedTheme,
+		contextUsage: { percent: 75.0, contextWindow: 200_000 },
+		extensionStatuses: new Map(),
+	});
+	assert.ok(warnLines[1].includes("<warning:75.0%/200k>"), `expected warning color at 75%: ${warnLines[1]}`);
+
+	const errLines = renderCompactFooterLines({
+		...baseInput,
+		width: 80,
+		theme: taggedTheme,
+		contextUsage: { percent: 91.2, contextWindow: 200_000 },
+		extensionStatuses: new Map(),
+	});
+	assert.ok(errLines[1].includes("<error:91.2%/200k>"), `expected error color at 91.2%: ${errLines[1]}`);
+
+	const unknownPctLines = renderCompactFooterLines({
+		...baseInput,
+		width: 80,
+		theme: plainTheme,
+		contextUsage: { percent: null, contextWindow: 1_000_000 },
+		extensionStatuses: new Map(),
+	});
+	assert.ok(unknownPctLines[1].includes("?/1.0M"), `expected ?/1.0M for null percent: ${unknownPctLines[1]}`);
+
+	const missingCtxLines = renderCompactFooterLines({
+		...baseInput,
+		width: 80,
+		theme: plainTheme,
+		contextUsage: undefined,
+		extensionStatuses: new Map(),
+	});
+	assert.ok(!missingCtxLines[1].includes("%/"), `expected no placeholder when contextUsage missing: ${missingCtxLines[1]}`);
+
+	// Per-frame caching and invalidation on lifecycle hooks
+	await withTempSettings(undefined, { quiver: { compactFooter: { enabled: true, showUsagePrefix: true } } }, async (projectDir) => {
+		let ctxCalls = 0;
+		let entryCalls = 0;
+		const h = createHarness({
+			cwd: projectDir,
+			branch: "main",
+			model: { id: "claude-sonnet-4-5", provider: "anthropic", reasoning: true },
+			contextUsage: { tokens: 10_000, contextWindow: 200_000, percent: 5.0 },
+		});
+		h.ctx.getContextUsage = () => {
+			ctxCalls += 1;
+			return { tokens: 10_000, contextWindow: 200_000, percent: 5.0 };
+		};
+		h.ctx.sessionManager.getEntryCount = () => 1;
+		h.ctx.sessionManager.getEntries = () => {
+			entryCalls += 1;
+			return [];
+		};
+
+		compactFooter(h.pi);
+		await h.emitHook("session_start", { reason: "startup" });
+		const factory = h.setFooterCalls[0] as any;
+		const component = factory(h.tui, h.theme, h.footerData);
+
+		component.render(120);
+		component.render(120);
+		component.render(48);
+		assert.equal(ctxCalls, 1, "unchanged frames should reuse cached contextUsage");
+		assert.equal(entryCalls, 1, "unchanged frames should reuse cached usage totals");
+
+		await h.emitHook("model_select");
+		assert.equal(h.getRenderRequests(), 1);
+		component.render(120);
+		assert.equal(ctxCalls, 2, "model_select should invalidate cache");
+		assert.equal(entryCalls, 2);
+
+		component.dispose?.();
+		await h.emitHook("session_shutdown");
+	});
+});
+
+test("worktree inspection and tracker follow explicit, passive write/edit/bash, and deletion", () => {
+	const root = mkdtempSync(join(tmpdir(), "compact-footer-git-"));
+	try {
+		const primaryRepo = join(root, "repo");
+		const commonGitDir = join(primaryRepo, ".git");
+		mkdirSync(join(commonGitDir, "worktrees", "wt-a"), { recursive: true });
+		writeFileSync(join(commonGitDir, "HEAD"), "ref: refs/heads/main\n");
+
+		const wtA = join(root, "wt-a");
+		mkdirSync(wtA, { recursive: true });
+		writeFileSync(join(wtA, ".git"), `gitdir: ${join(commonGitDir, "worktrees", "wt-a")}\n`);
+		writeFileSync(join(commonGitDir, "worktrees", "wt-a", "gitdir"), `${join(wtA, ".git")}\n`);
+		writeFileSync(join(commonGitDir, "worktrees", "wt-a", "commondir"), "../..\n");
+		writeFileSync(join(commonGitDir, "worktrees", "wt-a", "HEAD"), "ref: refs/heads/feat-a\n");
+
+		// Unrelated repo
+		const otherRepo = join(root, "other");
+		mkdirSync(join(otherRepo, ".git"), { recursive: true });
+		writeFileSync(join(otherRepo, ".git", "HEAD"), "ref: refs/heads/other\n");
+
+		const primaryInfo = inspectGitWorktree(primaryRepo);
+		assert.equal(primaryInfo?.isLinkedWorktree, false);
+		assert.equal(primaryInfo?.branch, "main");
+
+		const wtInfo = inspectGitWorktree(wtA);
+		assert.equal(wtInfo?.isLinkedWorktree, true);
+		assert.equal(wtInfo?.worktreeName, "wt-a");
+		assert.equal(wtInfo?.branch, "feat-a");
+		assert.equal(wtInfo?.commonGitDir, primaryInfo?.commonGitDir);
+
+		const linked = listLinkedWorktrees(commonGitDir);
+		assert.equal(linked.size, 1);
+
+		const tracker = new WorktreeTracker();
+		tracker.reset(primaryRepo);
+
+		// Passive write in linked worktree adopts it
+		assert.equal(tracker.onToolResult({ toolName: "write", input: { path: join(wtA, "a.ts") }, isError: false }), true);
+		assert.equal(tracker.getActiveRecord()?.kind, "linked");
+		assert.equal(tracker.getActiveRecord()?.branch, "feat-a");
+
+		// Passive write back in primary clears passive worktree
+		assert.equal(tracker.onToolResult({ toolName: "edit", input: { path: join(primaryRepo, "b.ts") }, isError: false }), true);
+		assert.equal(tracker.getActiveRecord(), null);
+
+		// Unrelated explicit event is ignored
+		assert.equal(tracker.applyExplicitEvent({ path: otherRepo, branch: "other" }), false);
+		assert.equal(tracker.getActiveRecord(), null);
+
+		// Explicit worktree event wins over passive edits in primary
+		assert.equal(tracker.applyExplicitEvent({ path: wtA }), true);
+		assert.equal(tracker.getActiveRecord()?.kind, "linked");
+		tracker.onToolResult({ toolName: "write", input: { path: join(primaryRepo, "c.ts") }, isError: false });
+		assert.equal(tracker.getActiveRecord()?.kind, "linked", "explicit selection outranks passive edits");
+
+		// Explicit return to primary switches active record to primary
+		assert.equal(tracker.applyExplicitEvent({ path: primaryRepo }), true);
+		assert.equal(tracker.getActiveRecord()?.kind, "primary");
+		assert.equal(tracker.getActiveRecord()?.branch, "main");
+
+		// Passive bash detects a single newly created worktree
+		const wtB = join(root, "wt-b");
+		mkdirSync(wtB, { recursive: true });
+		mkdirSync(join(commonGitDir, "worktrees", "wt-b"), { recursive: true });
+		writeFileSync(join(wtB, ".git"), `gitdir: ${join(commonGitDir, "worktrees", "wt-b")}\n`);
+		writeFileSync(join(commonGitDir, "worktrees", "wt-b", "gitdir"), `${join(wtB, ".git")}\n`);
+		writeFileSync(join(commonGitDir, "worktrees", "wt-b", "commondir"), "../..\n");
+		writeFileSync(join(commonGitDir, "worktrees", "wt-b", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+
+		tracker.explicitSelection = null;
+		assert.equal(tracker.onToolResult({ toolName: "bash", isError: false }), true);
+		assert.equal(tracker.getActiveRecord()?.worktreeName, "wt-b");
+		assert.equal(tracker.getActiveRecord()?.detached, true);
+
+		// Deleting tracked worktree clears it on refresh
+		rmSync(wtB, { recursive: true, force: true });
+		assert.equal(tracker.refreshActiveMetadata(), true);
+		assert.equal(tracker.getActiveRecord(), null);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("non-TUI modes make no footer changes and complete without error", async () => {
+	for (const mode of ["print", "json", "rpc", undefined] as const) {
+		await withTempSettings(undefined, { quiver: { compactFooter: { enabled: true, showUsagePrefix: true } } }, async (projectDir) => {
+			const h = createHarness({ cwd: projectDir, mode: mode as any });
+			h.ctx.mode = mode;
+			compactFooter(h.pi);
+			h.pi.events.emit("workspace:worktree", { path: projectDir, branch: "main" });
+			await h.emitHook("session_start", { reason: "startup" });
+			await h.emitHook("session_info_changed");
+			await h.emitHook("model_select");
+			await h.emitHook("thinking_level_select");
+			await h.emitHook("tool_result", { toolName: "write", input: { path: "foo.ts" }, isError: false });
+			h.pi.events.emit("workspace:worktree", { path: projectDir, branch: "main" });
+			await h.emitHook("session_shutdown");
+			assert.equal(h.setFooterCalls.length, 0, `expected zero setFooter calls in mode=${String(mode)}`);
 		});
 	}
 });
