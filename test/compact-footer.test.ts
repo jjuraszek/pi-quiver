@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -254,6 +255,9 @@ test("showUsagePrefix opt-back, session accounting, coercion, and disabling rest
 			assert.ok(narrowLines[1].includes("10.4%/1.0M"), `expected unclipped 10.4%/1.0M at 48 cols, got: ${narrowLines[1]}`);
 			for (const line of narrowLines) assert.ok(visibleWidth(line) <= 48, `line exceeded 48 cols: ${line}`);
 
+			h.ctx.sessionManager.getEntries = () => [];
+			assert.doesNotMatch(component.render(120)[1], /\$|\(sub\)/);
+
 			component.dispose?.();
 			await h.emitHook("session_shutdown");
 		},
@@ -298,10 +302,12 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 	};
 
 	// 48-column and 120-column rendering in default prefix-hidden mode
+	const homeDir = homedir();
+	const checkout = join("repos", "pi-quiver", ".worktrees", "compact-footer");
 	const baseInput = {
 		theme: plainTheme,
-		cwd: "/Users/dev/repos/pi-quiver/.worktrees/compact-footer",
-		homeDir: "/Users/dev",
+		cwd: join(homeDir, checkout),
+		homeDir,
 		isLinkedWorktree: true,
 		worktreeName: "compact-footer",
 		branch: "compact-footer",
@@ -351,7 +357,7 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 	for (const line of lines120) {
 		assert.ok(visibleWidth(line) <= 120, `line exceeded 120 cols (${visibleWidth(line)}): ${line}`);
 	}
-	assert.ok(lines120[0].includes("~/repos/pi-quiver/.worktrees/compact-footer"), `full tilde path expected at 120 cols: ${lines120[0]}`);
+	assert.ok(lines120[0].includes(join("~", checkout)), `full tilde path expected at 120 cols: ${lines120[0]}`);
 	assert.ok(lines120[0].includes("(wt:compact-footer)"), `wide wt badge expected at 120 cols: ${lines120[0]}`);
 	assert.ok(lines120[1].includes("(anthropic) claude-sonnet-4-5 • high"), `provider + model + thinking expected at 120 cols: ${lines120[1]}`);
 	assert.ok(lines120[2].includes("pruned 12 tools (48k saved)"), `sanitized status expected at 120 cols: ${lines120[2]}`);
@@ -360,7 +366,7 @@ test("width budgeting at 48 and 120 columns, context thresholds, statuses, and c
 	const longLines48 = renderCompactFooterLines({
 		...baseInput,
 		width: 48,
-		cwd: "/Users/dev/repos/very-long-worktree-directory-name",
+		cwd: join(homeDir, "repos", "very-long-worktree-directory-name"),
 		worktreeName: "very-long-worktree-directory-name",
 		branch: "feature/very-long-branch-name",
 		sessionName: "Very long session title here",
@@ -533,6 +539,65 @@ test("worktree inspection and tracker follow explicit, passive write/edit/bash, 
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("enabled footer follows early and live worktree events and stops refreshing on teardown", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const refresh = t.mock.method(WorktreeTracker.prototype, "refreshActiveMetadata");
+	await withTempSettings({ quiver: { compactFooter: true } }, undefined, async (root) => {
+		const primary = join(root, "primary");
+		const nested = join(primary, ".worktrees", "nested");
+		const sibling = join(root, "sibling");
+		execFileSync("git", ["init", "-q", "-b", "release", primary]);
+		execFileSync("git", ["-C", primary, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "commit", "-qm", "init", "--allow-empty"]);
+		for (const [dir, branch] of [[nested, "nested"], [sibling, "sibling"]]) {
+			execFileSync("git", ["-C", primary, "worktree", "add", "-q", "-b", branch, dir]);
+		}
+
+		for (const early of [false, true]) {
+			const h = createHarness({ cwd: early ? primary : nested, branch: "main" });
+			compactFooter(h.pi);
+			const select = (path: string) => h.pi.events.emit("workspace:worktree", { path });
+			if (early) select(nested);
+			await h.emitHook("session_start");
+			const component = (h.setFooterCalls[0] as any)(h.tui, h.theme, h.footerData);
+			const identity = () => component.render(1024)[0] as string;
+			assert.ok(identity().endsWith(join("primary", ".worktrees", "nested") + " (wt:nested)"));
+			select(sibling);
+			assert.ok(identity().endsWith("sibling (wt:sibling)"));
+			select(primary);
+			assert.ok(identity().endsWith("primary (release)"));
+			select(sibling);
+
+			const before = refresh.mock.callCount();
+			t.mock.timers.tick(2000);
+			assert.ok(refresh.mock.callCount() > before);
+			if (early) component.dispose();
+			else await h.emitHook("session_shutdown");
+			const after = refresh.mock.callCount();
+			t.mock.timers.tick(4000);
+			assert.equal(refresh.mock.callCount(), after);
+			if (early) await h.emitHook("session_shutdown");
+			else component.dispose();
+		}
+	});
+});
+
+test("primary branch badge follows the live provider when the branch disappears", async () => {
+	await withTempSettings({ quiver: { compactFooter: true } }, undefined, async (cwd) => {
+		mkdirSync(join(cwd, ".git"));
+		writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
+		const h = createHarness({ cwd, branch: "main" });
+		compactFooter(h.pi);
+		await h.emitHook("session_start");
+		const component = (h.setFooterCalls[0] as any)(h.tui, h.theme, h.footerData);
+		const named = component.render(1024)[0];
+		assert.match(named, / \(main\)$/);
+		h.footerData.getGitBranch = () => null;
+		assert.equal(component.render(1024)[0], named.slice(0, -" (main)".length));
+		component.dispose();
+		await h.emitHook("session_shutdown");
+	});
 });
 
 test("non-TUI modes make no footer changes and complete without error", async () => {

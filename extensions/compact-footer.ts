@@ -704,7 +704,7 @@ function buildLine2(input: CompactFooterRenderInput): string {
 		if (usagePrefix.latestCacheHitRate !== null) {
 			prefixSegments.push(`CH${usagePrefix.latestCacheHitRate.toFixed(1)}%`);
 		}
-		if (usagePrefix.cost > 0 || usingOAuth) {
+		if (usagePrefix.cost > 0) {
 			prefixSegments.push(`$${usagePrefix.cost.toFixed(3)}${usingOAuth ? " (sub)" : ""}`);
 		}
 	}
@@ -993,19 +993,8 @@ export default function compactFooterExtension(pi: ExtensionAPI) {
 						isLinkedWorktree = false;
 						worktreeName = null;
 						const footerBranch = footerData.getGitBranch();
-						if (footerBranch === "detached") {
-							branch = null;
-							detached = true;
-						} else if (footerBranch && footerBranch !== ".invalid") {
-							branch = footerBranch;
-							detached = false;
-						} else if (tracker.startupInfo) {
-							branch = tracker.startupInfo.branch;
-							detached = tracker.startupInfo.detached;
-						} else {
-							branch = null;
-							detached = false;
-						}
+						detached = footerBranch === "detached";
+						branch = detached || footerBranch === ".invalid" ? null : footerBranch;
 					}
 
 					const usingOAuth = currentCtx.model ? currentCtx.modelRegistry.isUsingOAuth(currentCtx.model) : false;
