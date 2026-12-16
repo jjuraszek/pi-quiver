@@ -1,0 +1,159 @@
+schema: 1
+spec: doc/specs/2026-12-16-rex-session-title.md
+run_id: cabdc7ed-7fd8-4486-b76e-9a9a8a4d16f9
+branch: rex-session-title
+status: shipped
+created_at: 2026-12-16T11:09:01Z
+sessions:
+  - 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3
+author:
+  name: Jacek Juraszek
+  email: jacek.juraszek@gmail.com
+versions:
+  pi: 1.10.0
+  pi-gauntlet: 9.7.0
+  pi-cohort: 8.7.0
+  pi-quiver: 6.20.0
+  pi-condense: 2.19.0
+agent_overrides:
+  oracle:
+    model: anthropic-fable/claude-fable-5-2
+    thinking: max
+  scout:
+    model: github-copilot/gpt-6.3-astra
+    thinking: medium
+  worker:
+    model: github-copilot/gpt-6.2-sol
+    thinking: medium
+  implementer:
+    model: github-copilot/gpt-6.3-astra
+    thinking: medium
+  loop-implementer:
+    model: github-copilot/gpt-6.3-astra
+    thinking: high
+  context-builder:
+    model: github-copilot/gpt-6.2-sol
+    thinking: medium
+  plan-writer:
+    model: github-copilot/gpt-6.3-astra
+    thinking: medium
+  wave-reviewer:
+    model: github-copilot/gpt-6.3-astra
+    thinking: medium
+approved_at: 2026-12-16T13:07:07Z
+repo: jjuraszek/pi-quiver
+tickets:
+  - "#42"
+shipped_at: 2026-12-16T13:56:03Z
+supersedes:
+  - doc/specs/2026-09-10-gh-14-quiver-config-unknown-keys-warning.md
+derived:
+  engine: loop
+  iterations: 3
+  duration_s: 10022
+  phases:
+    brainstorm: { started_at: 2026-12-16T11:09:01Z, model: github-copilot/gemini-4-neon, thinking: high, completed_at: 2026-12-16T13:07:07Z, duration_s: 7086, tokens: { input: 1287046, output: 216379, cache_read: 12256826, cache_write: 224373, cost: 13.180053899999999 }, peak_context: 181558, parent_calls: [ [ 66068, 0, 0 ], [ 83620, 0, 0 ], [ 85185, 0, 0 ], [ 85408, 0, 0 ], [ 88269, 0, 0 ], [ 90893, 0, 0 ], [ 93997, 0, 0 ], [ 108202, 0, 0 ], [ 14472, 0, 0 ], [ 95345, 0, 0 ], [ 99144, 0, 0 ], [ 99144, 0, 0 ], [ 103436, 0, 0 ], [ 14472, 0, 0 ], [ 109156, 0, 0 ], [ 111536, 0, 0 ], [ 115077, 0, 0 ], [ 117160, 0, 0 ], [ 117966, 0, 0 ], [ 119477, 0, 0 ], [ 122070, 0, 0 ], [ 14472, 0, 0 ], [ 118478, 0, 0 ], [ 0, 0, 0 ], [ 124219, 0, 0 ], [ 145719, 0, 0 ], [ 150342, 0, 0 ], [ 151294, 0, 0 ], [ 153931, 0, 0 ], [ 155805, 0, 0 ], [ 156381, 0, 0 ], [ 157660, 0, 0 ], [ 0, 0, 0 ], [ 162716, 0, 0 ], [ 169030, 0, 0 ], [ 171650, 0, 0 ], [ 174679, 0, 0 ], [ 175483, 0, 0 ], [ 175892, 0, 0 ], [ 177533, 0, 0 ], [ 14472, 0, 0 ], [ 153409, 0, 0 ], [ 159129, 0, 0 ] ], skill_reads: [ { path: pi-gauntlet:skills/gauntlet/legs.md, bytes: 13124 }, { path: pi-gauntlet:skills/gauntlet/worktrees.md, bytes: 20577 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/ticket-acceptance.md, bytes: 15521 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/gatherer.md, bytes: 19026 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/opening-message.md, bytes: 6501 }, { path: pi-gauntlet:skills/gauntlet/documentation-impact.md, bytes: 6621 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/council.md, bytes: 19586 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/spec-finalization.md, bytes: 33199 }, { path: pi-gauntlet:skills/gauntlet/commit-message.md, bytes: 11089 }, { path: pi-gauntlet:skills/gauntlet/amendment-surface.md, bytes: 29810 } ] }
+    implement: { started_at: 2026-12-16T13:07:44Z, model: github-copilot/gemini-4-neon, thinking: low, completed_at: 2026-12-16T13:15:46Z, duration_s: 482, tokens: { input: 212238, output: 20377, cache_read: 4805747, cache_write: 187550, cost: 4.609930550000002 }, peak_context: 191200, parent_calls: [ [ 0, 0, 0 ], [ 181273, 0, 0 ], [ 182006, 0, 0 ], [ 182516, 0, 0 ], [ 184056, 0, 0 ], [ 184191, 0, 0 ], [ 185020, 0, 0 ], [ 185628, 0, 0 ], [ 186878, 0, 0 ], [ 187603, 0, 0 ], [ 188074, 0, 0 ], [ 188664, 0, 0 ] ] }
+    verify: { started_at: 2026-12-16T13:16:01Z, model: github-copilot/gemini-4-neon, thinking: high, completed_at: 2026-12-16T13:31:46Z, duration_s: 945, tokens: { input: 201766, output: 60738, cache_read: 4301279, cache_write: 241250, cost: 6.15453815 }, peak_context: 229426, parent_calls: [ [ 182653, 0, 0 ], [ 206679, 0, 0 ], [ 211226, 0, 0 ], [ 213702, 0, 0 ], [ 214443, 0, 0 ], [ 216493, 0, 0 ], [ 217123, 0, 0 ], [ 218002, 0, 0 ], [ 220068, 0, 0 ], [ 221557, 0, 0 ], [ 223604, 0, 0 ], [ 226027, 0, 0 ], [ 226966, 0, 0 ] ], skill_reads: [ { path: pi-gauntlet:skills/gauntlet/whole-diff-minors.md, bytes: 1316 }, { path: pi-gauntlet:skills/gauntlet/stale-specs.md, bytes: 9285 }, { path: pi-gauntlet:skills/gauntlet/receiving-review.md, bytes: 6146 }, { path: pi-gauntlet:skills/gauntlet/wave-reviewer.md, bytes: 1798 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/superseding.md, bytes: 2704 } ] }
+    ship: { started_at: 2026-12-16T13:32:10Z, model: github-copilot/gemini-4-neon, thinking: high, skill_reads: [ { path: pi-gauntlet:skills/gauntlet/ship/verification-set.md, bytes: 5070 }, { path: pi-gauntlet:skills/gauntlet/ship/legs.md, bytes: 16197 } ] }
+    unphased: { tokens: { input: 53701, output: 4407, cache_read: 1505541, cache_write: 0, cost: 0.45303915 }, peak_context: 240969, parent_calls: [ [ 159588, 0, 0 ], [ 163107, 0, 0 ], [ 172423, 0, 0 ], [ 180443, 0, 0 ], [ 180486, 0, 0 ], [ 191256, 0, 0 ], [ 227480, 0, 0 ], [ 230758, 0, 0 ] ], skill_reads: [ { path: pi-gauntlet:skills/gauntlet/implement/loop/loop.md, bytes: 40975 }, { path: pi-gauntlet:skills/gauntlet/implement/loop/unreachable-returns.md, bytes: 3165 }, { path: pi-gauntlet:skills/gauntlet/implement/loop/interrupted-recovery.md, bytes: 4211 }, { path: pi-gauntlet:skills/gauntlet/implement/happy-path-run.md, bytes: 5649 }, { path: pi-gauntlet:skills/gauntlet/conformance-check.md, bytes: 46036 }, { path: pi-gauntlet:skills/gauntlet/ship/ship.md, bytes: 40121 } ] }
+  skill_read_coverage: complete
+  personas:
+    scout: { dispatches: 1, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 33, output: 5471, cache_read: 254663, cache_write: 42584, cost: 0.7468092 } }
+    spec-council-member: { dispatches: 4, models: [ github-copilot/grok-4.7:high, github-copilot/gemini-4-neon:high, github-copilot/gpt-6.3-astra:xhigh, anthropic-fable/claude-fable-5-2:high ], tokens: { input: 316957, output: 115847, cache_read: 7078510, cache_write: 162616, cost: 7.3236604 } }
+    spec-council-synthesizer: { dispatches: 1, models: [ github-copilot/gpt-6.2-sol:medium ], tokens: { input: 9, output: 2341, cache_read: 25303, cache_write: 19173, cost: 0.0738908 } }
+    spec-council-applier: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 79759, output: 22465, cache_read: 95959, cache_write: 0, cost: 0.59064585 } }
+    spec-summarizer: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 9507, output: 9785, cache_read: 0, cache_write: 0, cost: 0.175296 } }
+    loop-implementer: { dispatches: 3, models: [ github-copilot/gpt-6.3-astra:high ], tokens: { input: 228, output: 15104, cache_read: 2769838, cache_write: 187550, cost: 3.5894192000000005 } }
+    conformance-reviewer: { dispatches: 2, models: [ anthropic-fable/claude-fable-5-2:high ], tokens: { input: 30, output: 26664, cache_read: 444451, cache_write: 95657, cost: 2.6862022000000003 } }
+    wave-reviewer: { dispatches: 2, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 81, output: 2840, cache_read: 665210, cache_write: 122403, cost: 1.604362 } }
+    implementer: { dispatches: 1, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 30, output: 1363, cache_read: 182525, cache_write: 23190, cost: 0.35967 } }
+    stale-spec-judge: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 141747, output: 19535, cache_read: 210550, cache_write: 0, cost: 0.7498484999999999 } }
+  reviews:
+    conformance-reviewer: { dispatches: 2, nonzero_exit: 0, findings: { blocker: 0, major: 1, minor: 0 } }
+    wave-reviewer: { dispatches: 2, nonzero_exit: 0, findings: { blocker: 0, major: 1, minor: 0 } }
+  conformance_loops: 2
+  conformance_open_gaps: 0
+  gates: { spec_rounds: 1, plan_rounds: 1, fix_round_grants: 0, task_reopens: 0, ship_option: pr }
+  plan: { tasks: 5, complete: 5, failed: 0, skipped: 0 }
+  verification_runs: 0
+  amendments: 0
+  spec_edits_after_ship: 0
+  diff: { base: 2e05d1f8c1197d3c0d01650d8f0638a8228a3a84, commits: 8, buckets: { docs: { files: 3, insertions: 9, deletions: 1 }, code: { files: 2, insertions: 83, deletions: 23 }, test: { files: 2, insertions: 255, deletions: 12 } } }
+  modified_files:
+    - CHANGELOG.md
+    - README.md
+    - doc/specs/2026-09-10-gh-14-quiver-config-unknown-keys-warning.md
+    - extensions/session-name.ts
+    - lib/settings-core.ts
+    - test/extension-config.test.ts
+    - test/session-name.test.ts
+  council:
+    chair: { model: github-copilot/gpt-6.2-sol:medium, dispatches: 1, clusters: 10, members_reported: 4 }
+    members:
+      anthropic-fable/claude-fable-5-2:high: { dispatches: 1, total: { blocker: 1, major: 2, minor: 4 }, unique: { blocker: 0, major: 0, minor: 3 }, applied: { blocker: 1, major: 2, minor: 4 }, unique_applied: { blocker: 0, major: 0, minor: 3 }, deferred: { blocker: 0, major: 0, minor: 0 }, rejected: { blocker: 0, major: 0, minor: 0 } }
+      github-copilot/gemini-4-neon:high: { dispatches: 1, total: { blocker: 1, major: 2, minor: 1 }, unique: { blocker: 0, major: 0, minor: 0 }, applied: { blocker: 1, major: 2, minor: 1 }, unique_applied: { blocker: 0, major: 0, minor: 0 }, deferred: { blocker: 0, major: 0, minor: 0 }, rejected: { blocker: 0, major: 0, minor: 0 } }
+      github-copilot/gpt-6.3-astra:xhigh: { dispatches: 1, total: { blocker: 0, major: 4, minor: 1 }, unique: { blocker: 0, major: 1, minor: 1 }, applied: { blocker: 0, major: 4, minor: 1 }, unique_applied: { blocker: 0, major: 1, minor: 1 }, deferred: { blocker: 0, major: 0, minor: 0 }, rejected: { blocker: 0, major: 0, minor: 0 } }
+      github-copilot/grok-4.7:high: { dispatches: 1, total: { blocker: 1, major: 2, minor: 1 }, unique: { blocker: 0, major: 0, minor: 0 }, applied: { blocker: 1, major: 2, minor: 1 }, unique_applied: { blocker: 0, major: 0, minor: 0 }, deferred: { blocker: 0, major: 0, minor: 0 }, rejected: { blocker: 0, major: 0, minor: 0 } }
+  spec_writes:
+    brainstorm: { count: 6, last_sha256: c78d44b009bd883c64e6078c6054677938d6eafb2fa18cf65bf376a27a5ac3e1 }
+  events_dropped: 0
+accumulators:
+  01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3:
+    phases:
+      brainstorm: { tokens: { input: 1287046, output: 216379, cache_read: 12256826, cache_write: 224373, cost: 13.180053899999999 }, peak_context: 181558, parent_calls: [ [ 66068, 0, 0 ], [ 83620, 0, 0 ], [ 85185, 0, 0 ], [ 85408, 0, 0 ], [ 88269, 0, 0 ], [ 90893, 0, 0 ], [ 93997, 0, 0 ], [ 108202, 0, 0 ], [ 14472, 0, 0 ], [ 95345, 0, 0 ], [ 99144, 0, 0 ], [ 99144, 0, 0 ], [ 103436, 0, 0 ], [ 14472, 0, 0 ], [ 109156, 0, 0 ], [ 111536, 0, 0 ], [ 115077, 0, 0 ], [ 117160, 0, 0 ], [ 117966, 0, 0 ], [ 119477, 0, 0 ], [ 122070, 0, 0 ], [ 14472, 0, 0 ], [ 118478, 0, 0 ], [ 0, 0, 0 ], [ 124219, 0, 0 ], [ 145719, 0, 0 ], [ 150342, 0, 0 ], [ 151294, 0, 0 ], [ 153931, 0, 0 ], [ 155805, 0, 0 ], [ 156381, 0, 0 ], [ 157660, 0, 0 ], [ 0, 0, 0 ], [ 162716, 0, 0 ], [ 169030, 0, 0 ], [ 171650, 0, 0 ], [ 174679, 0, 0 ], [ 175483, 0, 0 ], [ 175892, 0, 0 ], [ 177533, 0, 0 ], [ 14472, 0, 0 ], [ 153409, 0, 0 ], [ 159129, 0, 0 ] ], skill_reads: [ { path: pi-gauntlet:skills/gauntlet/legs.md, bytes: 13124 }, { path: pi-gauntlet:skills/gauntlet/worktrees.md, bytes: 20577 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/ticket-acceptance.md, bytes: 15521 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/gatherer.md, bytes: 19026 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/opening-message.md, bytes: 6501 }, { path: pi-gauntlet:skills/gauntlet/documentation-impact.md, bytes: 6621 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/council.md, bytes: 19586 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/spec-finalization.md, bytes: 33199 }, { path: pi-gauntlet:skills/gauntlet/commit-message.md, bytes: 11089 }, { path: pi-gauntlet:skills/gauntlet/amendment-surface.md, bytes: 29810 } ] }
+      unphased: { peak_context: 240969, tokens: { input: 53701, output: 4407, cache_read: 1505541, cache_write: 0, cost: 0.45303915 }, parent_calls: [ [ 159588, 0, 0 ], [ 163107, 0, 0 ], [ 172423, 0, 0 ], [ 180443, 0, 0 ], [ 180486, 0, 0 ], [ 191256, 0, 0 ], [ 227480, 0, 0 ], [ 230758, 0, 0 ] ], skill_reads: [ { path: pi-gauntlet:skills/gauntlet/implement/loop/loop.md, bytes: 40975 }, { path: pi-gauntlet:skills/gauntlet/implement/loop/unreachable-returns.md, bytes: 3165 }, { path: pi-gauntlet:skills/gauntlet/implement/loop/interrupted-recovery.md, bytes: 4211 }, { path: pi-gauntlet:skills/gauntlet/implement/happy-path-run.md, bytes: 5649 }, { path: pi-gauntlet:skills/gauntlet/conformance-check.md, bytes: 46036 }, { path: pi-gauntlet:skills/gauntlet/ship/ship.md, bytes: 40121 } ] }
+      implement: { peak_context: 191200, tokens: { input: 212238, output: 20377, cache_read: 4805747, cache_write: 187550, cost: 4.609930550000002 }, parent_calls: [ [ 0, 0, 0 ], [ 181273, 0, 0 ], [ 182006, 0, 0 ], [ 182516, 0, 0 ], [ 184056, 0, 0 ], [ 184191, 0, 0 ], [ 185020, 0, 0 ], [ 185628, 0, 0 ], [ 186878, 0, 0 ], [ 187603, 0, 0 ], [ 188074, 0, 0 ], [ 188664, 0, 0 ] ] }
+      verify: { skill_reads: [ { path: pi-gauntlet:skills/gauntlet/whole-diff-minors.md, bytes: 1316 }, { path: pi-gauntlet:skills/gauntlet/stale-specs.md, bytes: 9285 }, { path: pi-gauntlet:skills/gauntlet/receiving-review.md, bytes: 6146 }, { path: pi-gauntlet:skills/gauntlet/wave-reviewer.md, bytes: 1798 }, { path: pi-gauntlet:skills/gauntlet/brainstorm/superseding.md, bytes: 2704 } ], peak_context: 229426, tokens: { input: 201766, output: 60738, cache_read: 4301279, cache_write: 241250, cost: 6.15453815 }, parent_calls: [ [ 182653, 0, 0 ], [ 206679, 0, 0 ], [ 211226, 0, 0 ], [ 213702, 0, 0 ], [ 214443, 0, 0 ], [ 216493, 0, 0 ], [ 217123, 0, 0 ], [ 218002, 0, 0 ], [ 220068, 0, 0 ], [ 221557, 0, 0 ], [ 223604, 0, 0 ], [ 226027, 0, 0 ], [ 226966, 0, 0 ] ] }
+      ship: { skill_reads: [ { path: pi-gauntlet:skills/gauntlet/ship/verification-set.md, bytes: 5070 }, { path: pi-gauntlet:skills/gauntlet/ship/legs.md, bytes: 16197 } ] }
+    personas:
+      scout: { dispatches: 1, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 33, output: 5471, cache_read: 254663, cache_write: 42584, cost: 0.7468092 } }
+      spec-council-member: { dispatches: 4, models: [ github-copilot/grok-4.7:high, github-copilot/gemini-4-neon:high, github-copilot/gpt-6.3-astra:xhigh, anthropic-fable/claude-fable-5-2:high ], tokens: { input: 316957, output: 115847, cache_read: 7078510, cache_write: 162616, cost: 7.3236604 } }
+      spec-council-synthesizer: { dispatches: 1, models: [ github-copilot/gpt-6.2-sol:medium ], tokens: { input: 9, output: 2341, cache_read: 25303, cache_write: 19173, cost: 0.0738908 } }
+      spec-council-applier: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 79759, output: 22465, cache_read: 95959, cache_write: 0, cost: 0.59064585 } }
+      spec-summarizer: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 9507, output: 9785, cache_read: 0, cache_write: 0, cost: 0.175296 } }
+      loop-implementer: { dispatches: 3, models: [ github-copilot/gpt-6.3-astra:high ], tokens: { input: 228, output: 15104, cache_read: 2769838, cache_write: 187550, cost: 3.5894192000000005 } }
+      conformance-reviewer: { dispatches: 2, models: [ anthropic-fable/claude-fable-5-2:high ], tokens: { input: 30, output: 26664, cache_read: 444451, cache_write: 95657, cost: 2.6862022000000003 } }
+      wave-reviewer: { dispatches: 2, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 81, output: 2840, cache_read: 665210, cache_write: 122403, cost: 1.604362 } }
+      implementer: { dispatches: 1, models: [ github-copilot/gpt-6.3-astra:medium ], tokens: { input: 30, output: 1363, cache_read: 182525, cache_write: 23190, cost: 0.35967 } }
+      stale-spec-judge: { dispatches: 1, models: [ github-copilot/gemini-4-neon:high ], tokens: { input: 141747, output: 19535, cache_read: 210550, cache_write: 0, cost: 0.7498484999999999 } }
+    reviews:
+      conformance-reviewer: { dispatches: 2, nonzero_exit: 0, findings: { blocker: 0, major: 1, minor: 0 } }
+      wave-reviewer: { dispatches: 2, nonzero_exit: 0, findings: { blocker: 0, major: 1, minor: 0 } }
+    spec_writes:
+      brainstorm: { count: 6, last_sha256: c78d44b009bd883c64e6078c6054677938d6eafb2fa18cf65bf376a27a5ac3e1 }
+    gates: { spec_rounds: 1, plan_rounds: 1, fix_round_grants: 0, task_reopens: 0 }
+    conformance_loops: 2
+    amendments: 0
+    spec_edits_after_ship: 0
+    events_dropped: 0
+    conformance_open_gaps: 0
+events:
+  - { ts: 2026-12-16T11:09:01Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: phase, action: start, name: brainstorm, model: github-copilot/gemini-4-neon, thinking: high }
+  - { ts: 2026-12-16T11:11:29Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: scout, model: github-copilot/gpt-6.3-astra:medium }
+  - { ts: 2026-12-16T12:54:45Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-member, model: github-copilot/grok-4.7:high }
+  - { ts: 2026-12-16T12:54:45Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-member, model: github-copilot/gemini-4-neon:high }
+  - { ts: 2026-12-16T12:54:45Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-member, model: github-copilot/gpt-6.3-astra:xhigh }
+  - { ts: 2026-12-16T12:54:45Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-member, model: anthropic-fable/claude-fable-5-2:high }
+  - { ts: 2026-12-16T12:55:45Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-synthesizer, model: github-copilot/gpt-6.2-sol:medium }
+  - { ts: 2026-12-16T12:59:29Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-council-applier, model: github-copilot/gemini-4-neon:high }
+  - { ts: 2026-12-16T13:02:00Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: dispatch, agent: spec-summarizer, model: github-copilot/gemini-4-neon:high }
+  - { ts: 2026-12-16T13:07:07Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: brainstorm, kind: phase, action: complete, name: brainstorm }
+  - { ts: 2026-12-16T13:07:07Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: engine, engine: loop }
+  - { ts: 2026-12-16T13:07:23Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: phase, action: skip, name: plan }
+  - { ts: 2026-12-16T13:07:38Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: plan_check, pass: true, spec: doc/specs/2026-12-16-rex-session-title.md, plan: doc/plans/2026-12-16-rex-session-title-ledger.md }
+  - { ts: 2026-12-16T13:07:44Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: phase, action: start, name: implement, model: github-copilot/gemini-4-neon, thinking: low }
+  - { ts: 2026-12-16T13:09:10Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: implement, kind: dispatch, agent: loop-implementer, model: github-copilot/gpt-6.3-astra:high }
+  - { ts: 2026-12-16T13:12:58Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: implement, kind: dispatch, agent: loop-implementer, model: github-copilot/gpt-6.3-astra:high }
+  - { ts: 2026-12-16T13:15:28Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: implement, kind: dispatch, agent: loop-implementer, model: github-copilot/gpt-6.3-astra:high }
+  - { ts: 2026-12-16T13:15:46Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: implement, kind: phase, action: complete, name: implement }
+  - { ts: 2026-12-16T13:16:01Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: phase, action: start, name: verify, model: github-copilot/gemini-4-neon, thinking: high }
+  - { ts: 2026-12-16T13:18:58Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: conformance-reviewer, model: anthropic-fable/claude-fable-5-2:high }
+  - { ts: 2026-12-16T13:18:58Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: wave-reviewer, model: github-copilot/gpt-6.3-astra:medium }
+  - { ts: 2026-12-16T13:20:03Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: implementer, model: github-copilot/gpt-6.3-astra:medium }
+  - { ts: 2026-12-16T13:27:36Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: conformance-reviewer, model: anthropic-fable/claude-fable-5-2:high }
+  - { ts: 2026-12-16T13:27:36Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: wave-reviewer, model: github-copilot/gpt-6.3-astra:medium }
+  - { ts: 2026-12-16T13:30:52Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: dispatch, agent: stale-spec-judge, model: github-copilot/gemini-4-neon:high }
+  - { ts: 2026-12-16T13:31:46Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: verify, kind: phase, action: complete, name: verify }
+  - { ts: 2026-12-16T13:32:10Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: unphased, kind: phase, action: start, name: ship, model: github-copilot/gemini-4-neon, thinking: high }
+  - { ts: 2026-12-16T13:56:03Z, session: 01a27e1a-b98a-74f4-8f3d-830ec5a8c0d3, phase: ship, kind: ship, option: pr }
