@@ -77,13 +77,9 @@ test("toTabLabel: a digits-only label becomes #<digits>, typed and prefixed IDs 
 });
 
 test("coerce: boolean shorthand enables/disables everything", () => {
-	assert.deepEqual(coerce(true), { enabled: true, ghosttyTab: true, herdrTab: true });
-	assert.deepEqual(coerce(false), { enabled: false, ghosttyTab: false, herdrTab: false });
-});
-
-test("coerce: boolean shorthand drives herdrTab too", () => {
-	assert.deepEqual(coerce(false), { enabled: false, ghosttyTab: false, herdrTab: false });
-	assert.deepEqual(coerce(true), { enabled: true, ghosttyTab: true, herdrTab: true });
+	for (const value of [true, false]) {
+		assert.deepEqual(coerce(value), { enabled: value, ghosttyTab: value, herdrTab: value, rexTab: value });
+	}
 });
 
 test("coerce: object branch reads herdrTab independently of ghosttyTab", () => {
@@ -280,6 +276,7 @@ function extensionHarness(
 				sessionAutoName: {
 					enabled: true,
 					ghosttyTab: false,
+					rexTab: false,
 					rules: ["Lead with the ticket id"],
 					deny: ["grid strong"],
 					revisitFirstTurn: 10,
@@ -293,6 +290,7 @@ function extensionHarness(
 	const commands = new Map<string, (args: string, ctx: unknown) => unknown>();
 	const entries: any[] = [];
 	const notifications: string[] = [];
+	const titles: string[] = [];
 	let name: string | undefined;
 	const pi: any = {
 		on: (event: string, hook: Hook) => hooks.set(event, hook),
@@ -309,7 +307,10 @@ function extensionHarness(
 		cwd,
 		hasUI: true,
 		mode: "tui",
-		ui: { notify: (message: string) => notifications.push(message) },
+		ui: {
+			notify: (message: string) => notifications.push(message),
+			setTitle: (title: string) => titles.push(title),
+		},
 		sessionManager: { getEntries: () => entries },
 	};
 	const generate = async () => generated.shift();
@@ -327,6 +328,7 @@ function extensionHarness(
 		hooks,
 		commands,
 		notifications,
+		titles,
 		runAgentSettled,
 		getName: () => name,
 		setExternalName: (next: string | undefined) => { name = next; },
@@ -422,6 +424,21 @@ function withGhosttyEnv() {
 	};
 }
 
+function withRexEnv() {
+	const saved = { TERM_PROGRAM: process.env.TERM_PROGRAM, REX_BLOCK: process.env.REX_BLOCK };
+	const savedTTY = process.stdout.isTTY;
+	process.env.TERM_PROGRAM = "rex";
+	delete process.env.REX_BLOCK;
+	process.stdout.isTTY = true;
+	return () => {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		process.stdout.isTTY = savedTTY;
+	};
+}
+
 // Points the process at the fake Herdr pane; returns a restore function.
 function withHerdrEnv(clientPath: string, tabId: string) {
 	const saved = {
@@ -448,6 +465,188 @@ function addRoundTrips(entries: any[], count: number): void {
 	for (let n = current; n < count; n++) {
 		entries.push({ type: "message", message: { role: "assistant", content: `turn ${n + 1}` } });
 	}
+}
+
+test("isRexActive: either Rex marker requires a TTY", () => {
+	for (const env of [{ TERM_PROGRAM: "rex" }, { REX_BLOCK: "block:1" }]) {
+		assert.equal(naming.isRexActive(env, true), true);
+		assert.equal(naming.isRexActive(env, false), false);
+	}
+	for (const env of [{}, { TERM_PROGRAM: "iTerm.app" }, { REX_BLOCK: "" }]) {
+		assert.equal(naming.isRexActive(env, true), false);
+	}
+});
+
+test("Rex sync: auto-name, turn, revisit and manual rename write only short labels", async () => {
+	const h = extensionHarness([
+		{ sessionName: "Investigate login failures", tabLabel: "GridStrong Login" },
+		{ sessionName: "Review pull request 42", tabLabel: "42" },
+	], { rexTab: true, herdrTab: false });
+	const restore = withRexEnv();
+	try {
+		await h.hooks.get("session_start")!({}, h.ctx);
+		await h.hooks.get("agent_end")!({}, h.ctx);
+		await h.installed.initialSettled();
+		assert.deepEqual(h.titles, ["Login"]);
+		await h.hooks.get("turn_start")!({}, h.ctx);
+		assert.deepEqual(h.titles, ["Login", "Login"]);
+		addRoundTrips(h.entries, 10);
+		await h.runAgentSettled();
+		assert.deepEqual(h.titles, ["Login", "Login", "#42"]);
+
+		delete process.env.TERM_PROGRAM;
+		process.env.REX_BLOCK = "block:1";
+		await h.commands.get("session-name")!("Review GridStrong login retry logic again", h.ctx);
+		assert.deepEqual(h.titles, ["Login", "Login", "#42", "Review login retry logic"]);
+	} finally {
+		restore();
+		h.destroy();
+	}
+});
+
+for (const scenario of ["manual only", "off", "rpc", "print", "no UI", "no setter", "no TTY", "other terminal", "blank"]) {
+	test(`Rex sync: ${scenario}`, async (t) => {
+		const timers = t.mock.method(globalThis, "setTimeout");
+		const h = extensionHarness([], { enabled: scenario !== "manual only", rexTab: scenario !== "off", herdrTab: false });
+		const restore = withRexEnv();
+		try {
+			if (scenario === "rpc" || scenario === "print") h.ctx.mode = scenario;
+			if (scenario === "no UI") h.ctx.hasUI = false;
+			if (scenario === "no setter") delete h.ctx.ui.setTitle;
+			if (scenario === "no TTY") process.stdout.isTTY = false;
+			if (scenario === "other terminal") {
+				process.env.TERM_PROGRAM = "iTerm.app";
+				process.env.REX_BLOCK = "";
+			}
+			await h.hooks.get("session_start")!({}, h.ctx);
+			await h.hooks.get("turn_start")!({}, h.ctx);
+			assert.deepEqual(h.titles, []);
+			await h.commands.get("session-name")!(scenario === "blank" ? "   " : "42", h.ctx);
+			if (scenario === "blank") {
+				h.setExternalName("   ");
+				await h.hooks.get("turn_start")!({}, h.ctx);
+			}
+			await h.hooks.get("session_start")!({}, h.ctx);
+			assert.equal(timers.mock.callCount(), 0);
+			assert.deepEqual(h.titles, scenario === "manual only" ? ["#42"] : []);
+		} finally {
+			restore();
+			h.destroy();
+		}
+	});
+}
+
+for (const rexTab of [true, false]) {
+	test(`Rex sync: turn_start filters external renames only for Rex with rexTab=${rexTab}`, async () => {
+		const fake = fakeHerdr([{ tab_id: "w1:t1", workspace_id: "w1", label: "1", number: 1 }]);
+		await fake.listening;
+		const h = extensionHarness([], { rexTab, ghosttyTab: true, herdrTab: true, deny: ["Acme"] });
+		const restoreHerdr = withHerdrEnv(fake.clientPath, "w1:t1");
+		const restoreRex = withRexEnv();
+		process.env.REX_BLOCK = "block:1";
+		try {
+			await h.hooks.get("session_start")!({}, h.ctx);
+			h.setExternalName("Acme 42");
+			for (let turn = 0; turn < 2; turn++) {
+				const ghostty = withGhosttyEnv();
+				let sync;
+				try {
+					sync = h.hooks.get("turn_start")!({}, h.ctx);
+				} finally {
+					ghostty.restore();
+				}
+				await sync;
+				assert.deepEqual(ghostty.writes, ["\u001b]2;Acme 42\u0007"]);
+			}
+			assert.deepEqual(fake.renames, [{ tab_id: "w1:t1", label: "Acme 42" }]);
+			assert.deepEqual(h.titles, rexTab ? ["#42", "#42"] : []);
+		} finally {
+			restoreRex();
+			restoreHerdr();
+			h.destroy();
+			await fake.close();
+		}
+	});
+}
+
+test("Rex resume: deferred title wins after Pi writes, and the next turn recovers from a late write", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = extensionHarness([], { rexTab: true, herdrTab: false });
+	const restore = withRexEnv();
+	try {
+		h.setExternalName("GridStrong 42");
+		const startup = Proxy.revocable(h.ctx, {});
+		await h.hooks.get("session_start")!({}, startup.proxy);
+		startup.revoke();
+		assert.deepEqual(h.titles, ["#42"]);
+		await h.hooks.get("session_info_changed")!({}, h.ctx); // delayed echo of our write
+		h.ctx.ui.setTitle("Pi title");
+		t.mock.timers.tick(1);
+		assert.deepEqual(h.titles, ["#42", "Pi title", "#42"]);
+
+		await h.hooks.get("session_start")!({}, h.ctx);
+		t.mock.timers.tick(1); // another startup handler yielded before Pi wrote
+		h.ctx.ui.setTitle("Late Pi title");
+		await h.hooks.get("turn_start")!({}, h.ctx);
+		assert.deepEqual(h.titles.slice(3), ["#42", "#42", "Late Pi title", "#42"]);
+	} finally {
+		restore();
+		h.destroy();
+	}
+});
+
+for (const event of ["manual", "rename", "clear", "turn_start", "session_start", "session_shutdown"]) {
+	test(`Rex resume: ${event} cancels the unreferenced startup timer`, async (t) => {
+		const timers = t.mock.method(globalThis, "setTimeout");
+		const clears = t.mock.method(globalThis, "clearTimeout");
+		const h = extensionHarness([], { rexTab: true, herdrTab: false });
+		const restore = withRexEnv();
+		try {
+			h.setExternalName("Earlier session");
+			await h.hooks.get("session_start")!({}, h.ctx);
+			assert.equal(timers.mock.callCount(), 1);
+			const timer = timers.mock.calls[0];
+			assert.equal(timer.arguments[1], 0);
+			assert.equal(timer.result?.hasRef(), false);
+			if (event === "manual") {
+				await h.commands.get("session-name")!("New name", h.ctx);
+			} else if (event === "rename" || event === "clear") {
+				h.setExternalName(event === "clear" ? undefined : "New name");
+				await h.hooks.get("session_info_changed")!({}, h.ctx);
+			} else {
+				if (event === "session_start") h.setExternalName(undefined);
+				await h.hooks.get(event)!({}, h.ctx);
+			}
+			assert.ok(clears.mock.calls.some(call => call.arguments[0] === timer.result));
+			assert.equal(timers.mock.callCount(), 1);
+		} finally {
+			restore();
+			h.destroy();
+		}
+	});
+}
+
+for (const change of ["shutdown", "rename", "rename after scheduling"]) {
+	test(`Rex resume: ${change} invalidates the reflected name`, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const timers = t.mock.method(globalThis, "setTimeout");
+		const h = extensionHarness([], { rexTab: true, herdrTab: false });
+		const restore = withRexEnv();
+		try {
+			h.setExternalName("Earlier session");
+			const starting = h.hooks.get("session_start")!({}, h.ctx);
+			if (change === "rename after scheduling") await starting;
+			if (change === "shutdown") await h.hooks.get("session_shutdown")!({}, h.ctx);
+			else h.setExternalName("Later session");
+			await starting;
+			assert.equal(timers.mock.callCount(), change === "rename after scheduling" ? 1 : 0);
+			t.mock.timers.tick(1);
+			assert.deepEqual(h.titles, ["Earlier session"]);
+		} finally {
+			restore();
+			h.destroy();
+		}
+	});
 }
 
 test("installed extension: auto names revisit silently and retain provenance across resume", async () => {
@@ -505,6 +704,31 @@ test("installed extension: agent_settled returns before the revisit LLM call res
 		h.destroy();
 	}
 });
+
+for (const enabled of [true, false]) {
+	test(`Rex sync: built-in /name with enabled=${enabled}`, async () => {
+		const h = extensionHarness([], { enabled, rexTab: true, ghosttyTab: true, herdrTab: false });
+		const ghostty = withGhosttyEnv();
+		const restore = withRexEnv();
+		process.env.GHOSTTY_BIN_DIR = "/ghostty";
+		try {
+			h.setExternalName("Review login retry logic again");
+			await h.hooks.get("session_info_changed")!({}, h.ctx);
+			assert.deepEqual(h.titles, enabled ? ["Review login retry logic"] : []);
+			assert.equal(ghostty.writes.length, 0);
+			await h.hooks.get("turn_start")!({}, h.ctx);
+			assert.equal(ghostty.writes.length, enabled ? 1 : 0);
+			h.setExternalName("GridStrong 42");
+			await h.hooks.get("session_info_changed")!({}, h.ctx);
+			assert.equal(h.getName(), enabled ? "42" : "GridStrong 42");
+			assert.deepEqual(h.titles, enabled ? ["Review login retry logic", "Review login retry logic", "#42"] : []);
+		} finally {
+			restore();
+			ghostty.restore();
+			h.destroy();
+		}
+	});
+}
 
 test("installed extension: external human names are cleaned but only get stale suggestions", async () => {
 	const h = extensionHarness([{ sessionName: "E-42 mature context", tabLabel: "E-42 context" }]);
@@ -1275,6 +1499,35 @@ test("herdr sync: sinks are independent (ghosttyTab off, herdrTab on and off)", 
 		await fakeOff.close();
 	}
 });
+
+for (const rexTab of [true, false]) {
+	test(`Rex sync: rexTab=${rexTab} leaves Ghostty and Herdr writes intact`, async () => {
+		const fake = fakeHerdr([{ tab_id: "w1:t1", workspace_id: "w1", label: "1", number: 1 }]);
+		await fake.listening;
+		const h = extensionHarness([], { rexTab, ghosttyTab: true, herdrTab: true });
+		const restoreHerdr = withHerdrEnv(fake.clientPath, "w1:t1");
+		const restoreRex = withRexEnv();
+		try {
+			const ghostty = withGhosttyEnv();
+			process.env.REX_BLOCK = "block:1";
+			let rename;
+			try {
+				rename = h.commands.get("session-name")!("42", h.ctx);
+			} finally {
+				ghostty.restore();
+			}
+			await rename;
+			assert.deepEqual(h.titles, rexTab ? ["#42"] : []);
+			assert.deepEqual(ghostty.writes, ["\u001b]2;#42\u0007"]);
+			assert.equal(fake.renames.length, 1);
+		} finally {
+			restoreRex();
+			restoreHerdr();
+			h.destroy();
+			await fake.close();
+		}
+	});
+}
 
 test("herdr sync: empty name never writes", async () => {
 	const fake = fakeHerdr([

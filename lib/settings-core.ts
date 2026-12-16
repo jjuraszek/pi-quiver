@@ -37,7 +37,7 @@ const LEGACY_FLAT_KEYS = new Set(["fastMode", "sessionAutoName", "swordHeader", 
  */
 export const QUIVER_CONFIG_KEYS: Record<string, readonly string[]> = {
 	fastMode: ["enabled"],
-	sessionAutoName: ["enabled", "ghosttyTab", "herdrTab", "rules", "deny", "revisitFirstTurn", "revisitEveryTurns"],
+	sessionAutoName: ["enabled", "ghosttyTab", "herdrTab", "rexTab", "rules", "deny", "revisitFirstTurn", "revisitEveryTurns"],
 	swordHeader: ["enabled"],
 	providerStallWatchdog: ["enabled", "firstEventMs", "warningMs", "recoveryMs", "maxStallRetries", "models"],
 	slack: ["enabled", "cachePath", "policyPath", "userTokenEnv", "userTokenCommand", "userTokenCommandTimeoutSeconds", "botTokenEnv", "uploadThresholdChars"],
