@@ -1,5 +1,6 @@
 # One condensed warning for unknown or misplaced pi-quiver settings keys
 
+> **Superseded by:** [doc/specs/2026-12-16-rex-session-title.md](./2026-12-16-rex-session-title.md) - QUIVER_CONFIG_KEYS (exported) (sessionAutoName row)
 Ticket: GitHub issue #14 (jjuraszek/pi-quiver#14).
 
 ## Problem
