@@ -7,7 +7,7 @@ import { QUIVER_CONFIG_KEYS, resolveConfig } from "../lib/extension-config.ts";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONFIG as messageTimestampDefaults, resolveTimestampConfig } from "../extensions/message-timestamps.ts";
 import { DEFAULT_CONFIG as fastModeDefaults } from "../extensions/fast-mode.ts";
-import { DEFAULT_CONFIG as sessionNameDefaults } from "../extensions/session-name.ts";
+import { DEFAULT_CONFIG as sessionNameDefaults, coerce as sessionNameCoerce } from "../extensions/session-name.ts";
 import { DEFAULT_CONFIG as swordHeaderDefaults, coerce as swordCoerce } from "../extensions/sword-header.ts";
 import { DEFAULT_CONFIG as providerStallWatchdogDefaults } from "../extensions/provider-stall-watchdog.ts";
 import { DEFAULT_CONFIG as compactFooterDefaults } from "../extensions/compact-footer.ts";
@@ -61,9 +61,7 @@ test("registry: every extension default-config key is registered; docToMd equals
 	for (const field of Object.keys(fastModeDefaults)) {
 		assert.ok(QUIVER_CONFIG_KEYS.fastMode.includes(field), `fastMode.${field} missing from QUIVER_CONFIG_KEYS`);
 	}
-	for (const field of Object.keys(sessionNameDefaults)) {
-		assert.ok(QUIVER_CONFIG_KEYS.sessionAutoName.includes(field), `sessionAutoName.${field} missing from QUIVER_CONFIG_KEYS`);
-	}
+	assert.deepEqual(QUIVER_CONFIG_KEYS.sessionAutoName, Object.keys(sessionNameDefaults));
 	for (const field of Object.keys(swordHeaderDefaults)) {
 		assert.ok(QUIVER_CONFIG_KEYS.swordHeader.includes(field), `swordHeader.${field} missing from QUIVER_CONFIG_KEYS`);
 	}
@@ -80,6 +78,17 @@ test("registry: every extension default-config key is registered; docToMd equals
 	assert.deepEqual(QUIVER_CONFIG_KEYS.compactFooter, Object.keys(compactFooterDefaults));
 	assert.deepEqual([...QUIVER_CONFIG_KEYS.docToMd], Object.keys(docToMdDefaults));
 	assert.ok(QUIVER_CONFIG_KEYS.docToMd.includes("ocrMaxPages"));
+});
+
+test("sessionAutoName: malformed project rexTab preserves the global setting or default without lint warnings", () => {
+	for (const global of [{}, { rexTab: false }]) {
+		withSettings({ quiver: { sessionAutoName: global } }, { quiver: { sessionAutoName: { rexTab: "yes" } } }, (cwd) => {
+			const warnings: string[] = [];
+			const cfg = resolveConfig(cwd, "sessionAutoName", sessionNameDefaults, sessionNameCoerce, (m) => warnings.push(m));
+			assert.equal(cfg.rexTab, global.rexTab ?? true);
+			assert.deepEqual(warnings, []);
+		});
+	}
 });
 
 test("timestamp settings keep only booleans from each layer", () => {

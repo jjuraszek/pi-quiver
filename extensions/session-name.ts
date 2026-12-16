@@ -11,6 +11,7 @@
  * - Ghostty tab rename     : whenever the name changes, rename the current
  *                           Ghostty tab - but only if the active terminal is
  *                           really Ghostty.
+ * - Rex tab title         : use Pi's title setter for the short label in Rex.
  *
  * OFF BY DEFAULT. The automatic behaviors (auto-naming + tab restore on
  * resume) do nothing until explicitly enabled via settings.json. The manual
@@ -20,6 +21,8 @@
  *   "sessionAutoName": {
  *     "enabled": false,
  *     "ghosttyTab": true,
+ *     "herdrTab": true,
+ *     "rexTab": true,
  *     "rules": [],              // extra naming rules appended to the prompt
  *     "deny": [],               // phrases stripped from any name
  *     "revisitFirstTurn": 0,    // re-derive once at this round trip (0 = off)
@@ -59,6 +62,7 @@ type Config = {
 	enabled: boolean;
 	ghosttyTab: boolean;
 	herdrTab: boolean;
+	rexTab: boolean;
 	rules: string[];
 	deny: string[];
 	revisitFirstTurn: number;
@@ -68,6 +72,7 @@ export const DEFAULT_CONFIG: Config = {
 	enabled: false,
 	ghosttyTab: true,
 	herdrTab: true,
+	rexTab: true,
 	rules: [],
 	deny: [],
 	revisitFirstTurn: 0,
@@ -84,13 +89,14 @@ const turnCount = (v: unknown): number | undefined =>
 
 export function coerce(raw: unknown): Partial<Config> | undefined {
 	if (raw === undefined) return undefined;
-	if (typeof raw === "boolean") return { enabled: raw, ghosttyTab: raw, herdrTab: raw };
+	if (typeof raw === "boolean") return { enabled: raw, ghosttyTab: raw, herdrTab: raw, rexTab: raw };
 	if (raw && typeof raw === "object") {
 		const o = raw as Record<string, unknown>;
 		const out: Partial<Config> = {};
 		if (typeof o.enabled === "boolean") out.enabled = o.enabled;
 		if (typeof o.ghosttyTab === "boolean") out.ghosttyTab = o.ghosttyTab;
 		if (typeof o.herdrTab === "boolean") out.herdrTab = o.herdrTab;
+		if (typeof o.rexTab === "boolean") out.rexTab = o.rexTab;
 		const rules = stringList(o.rules);
 		if (rules) out.rules = rules;
 		const deny = stringList(o.deny);
@@ -170,6 +176,13 @@ export function isGhosttyActive(
 		env.GHOSTTY_RESOURCES_DIR != null ||
 		env.GHOSTTY_BIN_DIR != null
 	);
+}
+
+export function isRexActive(
+	env: NodeJS.ProcessEnv = process.env,
+	isTTY: boolean = Boolean(process.stdout.isTTY),
+): boolean {
+	return isTTY && (env.TERM_PROGRAM === "rex" || Boolean(env.REX_BLOCK));
 }
 
 export function toTabLabel(name: string, maxWords = 4): string {
@@ -275,6 +288,18 @@ function renameGhosttyTab(label: string, enabled: boolean): void {
 	// replaces it entirely.
 	const clean = label.trim();
 	if (clean) process.stdout.write(`\u001b]2;${clean}\u0007`);
+}
+
+type TitleSetter = ExtensionContext["ui"]["setTitle"];
+
+function titleSetter(ctx: ExtensionContext): TitleSetter | undefined {
+	return ctx.hasUI && typeof ctx.ui?.setTitle === "function" ? ctx.ui.setTitle.bind(ctx.ui) : undefined;
+}
+
+function renameRexTab(label: string, enabled: boolean, mode: Mode | undefined, setTitle?: TitleSetter): void {
+	if (!enabled || mode !== "tui" || !setTitle || !isRexActive()) return;
+	const clean = label.trim();
+	if (clean) setTitle(clean);
 }
 
 type GeneratedName = { sessionName: string; tabLabel: string };
@@ -483,6 +508,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		tabLabel?: string,
 		author?: NameAuthor,
 		mode?: Mode,
+		setTitle?: TitleSetter,
 		ownsName?: () => boolean,
 	): Promise<void> => {
 		const clean = applyDenyList(name, cfg.deny);
@@ -492,6 +518,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		lastSyncedName = clean;
 		currentTabLabel = toTabLabel(applyDenyList(tabLabel ?? clean, cfg.deny));
 		renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
+		renameRexTab(currentTabLabel, cfg.rexTab, mode, setTitle);
 		await syncHerdrTab(cfg, currentTabLabel, mode, ownsName);
 	};
 
@@ -501,7 +528,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	// write is already internally gated by renameGhosttyTab's own cfg.ghosttyTab
 	// check, which lets turn_start re-derive currentTabLabel for the Herdr sink
 	// even with the Ghostty sink off.
-	const syncTab = (cfg: Config): void => {
+	const syncTab = (cfg: Config, mode: Mode, setTitle?: TitleSetter): void => {
 		if (!cfg.enabled) return;
 		const name = pi.getSessionName();
 		if (!name) return;
@@ -509,7 +536,9 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 			lastSyncedName = name;
 			currentTabLabel = toTabLabel(name);
 		}
-		if (currentTabLabel) renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
+		if (!currentTabLabel) return;
+		renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
+		renameRexTab(currentTabLabel, cfg.rexTab, mode, setTitle);
 	};
 
 	// Herdr sink. A tab is claimable while its label is a bare number - Herdr's
@@ -607,7 +636,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 			if (name) {
 				invalidateInitial();
 				autoNameTried = true; // manual name wins; don't auto-overwrite later
-				await setName(loadConfig(ctx), name, undefined, "human", ctx.mode);
+				await setName(loadConfig(ctx), name, undefined, "human", ctx.mode, titleSetter(ctx));
 				ctx.ui.notify(`Session named: ${pi.getSessionName()}`, "info");
 			} else {
 				const current = pi.getSessionName();
@@ -638,7 +667,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 			// The curated tab label is not persisted, so derive from the name.
 			autoNameTried = true;
 			nameAuthor = restoredNameAuthor(ctx, current);
-			await setName(cfg, current, undefined, undefined, ctx.mode);
+			await setName(cfg, current, undefined, undefined, ctx.mode, titleSetter(ctx));
 		} else {
 			// Fresh session: clear carryover so a new name re-derives cleanly and
 			// auto-naming can run again.
@@ -662,15 +691,24 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 			return;
 		}
 		expectedInternalName = null;
-		invalidateInitial();
-		autoNameTried = true;
-		if (!current) return;
 		const cfg = loadConfig(ctx);
 		if (!cfg.enabled) return;
+		invalidateInitial();
+		autoNameTried = true;
+		if (!current) {
+			lastSyncedName = null;
+			currentTabLabel = null;
+			return;
+		}
 		recordNameAuthor(current, "human");
-		if (cfg.deny.length === 0) return;
 		const clean = applyDenyList(current, cfg.deny);
-		if (clean !== current) await setName(cfg, clean, undefined, "human", ctx.mode);
+		if (clean !== current) {
+			await setName(cfg, clean, undefined, "human", ctx.mode, titleSetter(ctx));
+			return;
+		}
+		lastSyncedName = current;
+		currentTabLabel = toTabLabel(current);
+		renameRexTab(currentTabLabel, cfg.rexTab, ctx.mode, titleSetter(ctx));
 	});
 
 	// Re-assert at the start of every turn. This is the only signal we get that
@@ -678,7 +716,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	// the tab pinned to the session name and picks up external renames.
 	pi.on("turn_start", async (_event, ctx) => {
 		const cfg = loadConfig(ctx);
-		syncTab(cfg);
+		syncTab(cfg, ctx.mode, titleSetter(ctx));
 		if (cfg.enabled) await syncHerdrTab(cfg, currentTabLabel, ctx.mode);
 	});
 
@@ -699,6 +737,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		autoNameTried = true;
 		const identity = activation;
 		const mode = ctx.mode;
+		const setTitle = titleSetter(ctx);
 		const notify = ctx.hasUI ? ctx.ui.notify.bind(ctx.ui) : undefined;
 		const controller = new AbortController();
 		let active = true;
@@ -722,7 +761,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 				if (!generated || generated === KEEP || pi.getSessionName()) return;
 				clearTimeout(timer);
 				const applied = applyDenyList(generated.sessionName, cfg.deny);
-				await setName(cfg, generated.sessionName, generated.tabLabel, "auto", mode,
+				await setName(cfg, generated.sessionName, generated.tabLabel, "auto", mode, setTitle,
 					() => active && identity === activation && !controller.signal.aborted && pi.getSessionName() === applied);
 				if (active && identity === activation && !controller.signal.aborted && pi.getSessionName() === applied) {
 					notify?.(`Auto-named session: ${applied}`, "info");
@@ -770,7 +809,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 				if (!result || result === KEEP) return;
 				if (pi.getSessionName() !== current) return; // renamed under us mid-call
 				if (nameAuthor === "auto") {
-					await setName(cfg, result.sessionName, result.tabLabel, "auto", ctx.mode);
+					await setName(cfg, result.sessionName, result.tabLabel, "auto", ctx.mode, titleSetter(ctx));
 					if (ctx.hasUI) ctx.ui.notify(`Renamed session: ${pi.getSessionName()}`, "info");
 				} else if (ctx.hasUI) {
 					// Human wording is theirs to change; surface the drift and stop.
