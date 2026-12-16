@@ -466,14 +466,17 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	// The next name-change event expected from our own write. Tracking the value
 	// rather than a synchronous flag also covers hosts that emit the event later.
 	let expectedInternalName: string | null = null;
-	// The session name is the single source of truth; the tab label is derived
-	// from it. We remember the name we last reflected and the (possibly curated)
-	// label we wrote so turn_start can re-assert it - pi writes its own OS title
-	// (OSC 0: `pi - <name> - <cwd>`) on every name change and session
-	// replacement, and that writer runs after our session_start handler. A
-	// per-turn re-assert wins the race and keeps the tab in sync with the name.
+	// Pi writes its own title after startup handlers. Retry the short Rex label
+	// on the next tick and keep the curated label for turn_start in case Pi
+	// writes even later.
 	let lastSyncedName: string | null = null;
 	let currentTabLabel: string | null = null;
+	let startupTitleTimer: ReturnType<typeof setTimeout> | undefined;
+	const clearStartupTitleTimer = (): void => {
+		if (startupTitleTimer === undefined) return;
+		clearTimeout(startupTitleTimer);
+		startupTitleTimer = undefined;
+	};
 	let herdrClaim: { lastWritten: string } | "backed-off" | null = null;
 	let herdrChain: Promise<void> = Promise.resolve();
 
@@ -510,7 +513,8 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		mode?: Mode,
 		setTitle?: TitleSetter,
 		ownsName?: () => boolean,
-	): Promise<void> => {
+	) => {
+		clearStartupTitleTimer();
 		const clean = applyDenyList(name, cfg.deny);
 		if (author) recordNameAuthor(clean, author);
 		expectedInternalName = clean;
@@ -520,6 +524,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
 		renameRexTab(currentTabLabel, cfg.rexTab, mode, setTitle);
 		await syncHerdrTab(cfg, currentTabLabel, mode, ownsName);
+		return { name: clean, label: currentTabLabel };
 	};
 
 	// Re-assert the tab from the current session name. Self-heals when the name
@@ -529,6 +534,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	// check, which lets turn_start re-derive currentTabLabel for the Herdr sink
 	// even with the Ghostty sink off.
 	const syncTab = (cfg: Config, mode: Mode, setTitle?: TitleSetter): void => {
+		clearStartupTitleTimer();
 		if (!cfg.enabled) return;
 		const name = pi.getSessionName();
 		if (!name) return;
@@ -646,6 +652,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		clearStartupTitleTimer();
 		invalidateInitial();
 		activation++;
 		autoNameTried = false;
@@ -662,12 +669,24 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		const cfg = loadConfig(ctx);
 		if (!cfg.enabled) return; // off by default; opt in via settings.json
 		const current = pi.getSessionName();
-		if (current) {
+		if (current?.trim()) {
 			// A loaded/resumed/reloaded session already carries a name; reflect it.
 			// The curated tab label is not persisted, so derive from the name.
 			autoNameTried = true;
 			nameAuthor = restoredNameAuthor(ctx, current);
-			await setName(cfg, current, undefined, undefined, ctx.mode, titleSetter(ctx));
+			const identity = activation;
+			const mode = ctx.mode;
+			const setTitle = titleSetter(ctx);
+			const { name, label } = await setName(cfg, current, undefined, undefined, mode, setTitle);
+			if (identity !== activation) return;
+			if (cfg.rexTab && mode === "tui" && setTitle && isRexActive() && label && pi.getSessionName() === name) {
+				startupTitleTimer = setTimeout(() => {
+					startupTitleTimer = undefined;
+					if (identity !== activation || pi.getSessionName() !== name) return;
+					renameRexTab(label, cfg.rexTab, mode, setTitle);
+				}, 0);
+				startupTitleTimer.unref?.();
+			}
 		} else {
 			// Fresh session: clear carryover so a new name re-derives cleanly and
 			// auto-naming can run again.
@@ -691,6 +710,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 			return;
 		}
 		expectedInternalName = null;
+		clearStartupTitleTimer();
 		const cfg = loadConfig(ctx);
 		if (!cfg.enabled) return;
 		invalidateInitial();
@@ -725,6 +745,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 	// internally a custom name - Herdr has no clear-to-auto API - so it won't
 	// renumber on reorders; the successor claims any numeric label regardless.
 	pi.on("session_shutdown", async () => {
+		clearStartupTitleTimer();
 		invalidateInitial();
 		activation++;
 		await restoreHerdrTab();
