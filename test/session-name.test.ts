@@ -536,6 +536,20 @@ for (const scenario of ["manual only", "off", "rpc", "print", "no UI", "no sette
 	});
 }
 
+test("Rex sync: turn_start cleans an external rename before session_info_changed", async () => {
+	const h = extensionHarness([], { rexTab: true, herdrTab: false, deny: ["Acme"] });
+	const restore = withRexEnv();
+	try {
+		await h.hooks.get("session_start")!({}, h.ctx);
+		h.setExternalName("Acme 42");
+		await h.hooks.get("turn_start")!({}, h.ctx);
+		assert.deepEqual(h.titles, ["#42"]);
+	} finally {
+		restore();
+		h.destroy();
+	}
+});
+
 test("Rex resume: deferred title wins after Pi writes, and the next turn recovers from a late write", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const h = extensionHarness([], { rexTab: true, herdrTab: false });

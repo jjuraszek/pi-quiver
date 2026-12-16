@@ -540,7 +540,7 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		if (!name) return;
 		if (name !== lastSyncedName) {
 			lastSyncedName = name;
-			currentTabLabel = toTabLabel(name);
+			currentTabLabel = name.trim() ? toTabLabel(applyDenyList(name, cfg.deny)) : null;
 		}
 		if (!currentTabLabel) return;
 		renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
