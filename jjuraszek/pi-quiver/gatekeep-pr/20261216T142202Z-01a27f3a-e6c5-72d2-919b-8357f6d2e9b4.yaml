@@ -1,0 +1,24 @@
+skill: gatekeep-pr
+session: 01a27f3a-e6c5-72d2-919b-8357f6d2e9b4
+ts: 2026-12-16T14:22:02Z
+repo: jjuraszek/pi-quiver
+items:
+  - kind: pr
+    key: "#55@c04b01a00063fd9a1492ca6aed99e05222ec0b12"
+    outcome: merged
+author:
+  name: Jacek Juraszek
+  email: jacek.juraszek@gmail.com
+gauntlet_version: 9.7.0
+models:
+  - github-copilot/gemini-4-neon
+  - github-copilot/gpt-6.2-sol:medium
+  - github-copilot/gpt-6.3-astra:medium
+  - github-copilot/gemini-4-neon:high
+  - github-copilot/gpt-6.3-astra:high
+tokens:
+  input: 914256
+  output: 109707
+  cache_read: 10254454
+  cache_write: 376670
+cost: 10.043200099999998
