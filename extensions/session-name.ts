@@ -538,13 +538,16 @@ export function installSessionName(pi: ExtensionAPI, generate: NameGenerator = g
 		if (!cfg.enabled) return;
 		const name = pi.getSessionName();
 		if (!name) return;
-		if (name !== lastSyncedName) {
-			lastSyncedName = name;
-			currentTabLabel = name.trim() ? toTabLabel(applyDenyList(name, cfg.deny)) : null;
+		const drifted = name !== lastSyncedName;
+		if (drifted) {
+			// Until session_info_changed, only Rex filters the external name.
+			lastSyncedName = null;
+			currentTabLabel = toTabLabel(name);
 		}
 		if (!currentTabLabel) return;
 		renameGhosttyTab(currentTabLabel, cfg.ghosttyTab);
-		renameRexTab(currentTabLabel, cfg.rexTab, mode, setTitle);
+		const rexLabel = drifted && cfg.rexTab ? toTabLabel(applyDenyList(name, cfg.deny)) : currentTabLabel;
+		renameRexTab(rexLabel, cfg.rexTab, mode, setTitle);
 	};
 
 	// Herdr sink. A tab is claimable while its label is a bare number - Herdr's

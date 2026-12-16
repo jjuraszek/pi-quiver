@@ -32,6 +32,10 @@ function renderCatalog(
 		exposure: "codemode" as const,
 		promptGuidelines: guidelines.get(tool.name),
 	}));
+	// Pi 1.10 added pending namespaces before the active tool names.
+	if (codemodeTool.createCodemodeSection.length >= 5) {
+		return codemodeTool.createCodemodeSection(budgeted, [], active, "on", inlineBudget) ?? "";
+	}
 	return codemodeTool.createCodemodeSection(budgeted, active, "on", inlineBudget) ?? "";
 }
 
