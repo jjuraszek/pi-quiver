@@ -280,6 +280,7 @@ function extensionHarness(
 				sessionAutoName: {
 					enabled: true,
 					ghosttyTab: false,
+					rexTab: false,
 					rules: ["Lead with the ticket id"],
 					deny: ["grid strong"],
 					revisitFirstTurn: 10,
@@ -293,6 +294,7 @@ function extensionHarness(
 	const commands = new Map<string, (args: string, ctx: unknown) => unknown>();
 	const entries: any[] = [];
 	const notifications: string[] = [];
+	const titles: string[] = [];
 	let name: string | undefined;
 	const pi: any = {
 		on: (event: string, hook: Hook) => hooks.set(event, hook),
@@ -309,7 +311,10 @@ function extensionHarness(
 		cwd,
 		hasUI: true,
 		mode: "tui",
-		ui: { notify: (message: string) => notifications.push(message) },
+		ui: {
+			notify: (message: string) => notifications.push(message),
+			setTitle: (title: string) => titles.push(title),
+		},
 		sessionManager: { getEntries: () => entries },
 	};
 	const generate = async () => generated.shift();
@@ -327,6 +332,7 @@ function extensionHarness(
 		hooks,
 		commands,
 		notifications,
+		titles,
 		runAgentSettled,
 		getName: () => name,
 		setExternalName: (next: string | undefined) => { name = next; },
@@ -422,6 +428,21 @@ function withGhosttyEnv() {
 	};
 }
 
+function withRexEnv() {
+	const saved = { TERM_PROGRAM: process.env.TERM_PROGRAM, REX_BLOCK: process.env.REX_BLOCK };
+	const savedTTY = process.stdout.isTTY;
+	process.env.TERM_PROGRAM = "rex";
+	delete process.env.REX_BLOCK;
+	process.stdout.isTTY = true;
+	return () => {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		process.stdout.isTTY = savedTTY;
+	};
+}
+
 // Points the process at the fake Herdr pane; returns a restore function.
 function withHerdrEnv(clientPath: string, tabId: string) {
 	const saved = {
@@ -449,6 +470,43 @@ function addRoundTrips(entries: any[], count: number): void {
 		entries.push({ type: "message", message: { role: "assistant", content: `turn ${n + 1}` } });
 	}
 }
+
+test("isRexActive: either Rex marker requires a TTY", () => {
+	for (const env of [{ TERM_PROGRAM: "rex" }, { REX_BLOCK: "block:1" }]) {
+		assert.equal(naming.isRexActive(env, true), true);
+		assert.equal(naming.isRexActive(env, false), false);
+	}
+	for (const env of [{}, { TERM_PROGRAM: "iTerm.app" }, { REX_BLOCK: "" }]) {
+		assert.equal(naming.isRexActive(env, true), false);
+	}
+});
+
+test("Rex sync: auto-name, turn, revisit and manual rename write only short labels", async () => {
+	const h = extensionHarness([
+		{ sessionName: "Investigate login failures", tabLabel: "GridStrong Login" },
+		{ sessionName: "Review pull request 42", tabLabel: "42" },
+	], { rexTab: true, herdrTab: false });
+	const restore = withRexEnv();
+	try {
+		await h.hooks.get("session_start")!({}, h.ctx);
+		await h.hooks.get("agent_end")!({}, h.ctx);
+		await h.installed.initialSettled();
+		assert.deepEqual(h.titles, ["Login"]);
+		await h.hooks.get("turn_start")!({}, h.ctx);
+		assert.deepEqual(h.titles, ["Login", "Login"]);
+		addRoundTrips(h.entries, 10);
+		await h.runAgentSettled();
+		assert.deepEqual(h.titles, ["Login", "Login", "#42"]);
+
+		delete process.env.TERM_PROGRAM;
+		process.env.REX_BLOCK = "block:1";
+		await h.commands.get("session-name")!("Review GridStrong login retry logic again", h.ctx);
+		assert.deepEqual(h.titles, ["Login", "Login", "#42", "Review login retry logic"]);
+	} finally {
+		restore();
+		h.destroy();
+	}
+});
 
 test("installed extension: auto names revisit silently and retain provenance across resume", async () => {
 	const h = extensionHarness([
