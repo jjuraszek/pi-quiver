@@ -434,12 +434,12 @@ const DATA_SIGNATURES: Record<string, number[][]> = {
 export interface PreparedHtml { html: string; missing: number; }
 
 export async function prepareHtml(inputPath: string, stagingDir: string): Promise<PreparedHtml> {
-	const { JSDOM } = await import("jsdom");
+	const { createHtmlDom } = await import("./fetch-core.ts");
 	const bytes = readFileSync(inputPath);
 	let source: string | Buffer = bytes;
 	// JSDOM mis-sniffs meta-less UTF-8 as windows-1252.
 	try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* JSDOM sniffs legacy encoding */ }
-	const dom = new JSDOM(source);
+	const dom = createHtmlDom(source);
 	const doc = dom.window.document;
 	const title = doc.querySelector("title")?.textContent?.trim();
 	if (title && !doc.body.querySelector("h1")) { const h1 = doc.createElement("h1"); h1.textContent = title; doc.body.prepend(h1); }

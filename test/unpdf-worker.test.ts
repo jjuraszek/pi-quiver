@@ -61,7 +61,7 @@ function runHost(exe: string, program: string, brokenNode: boolean) {
 	} finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-const pdfProbe = `
+const pdfSetup = `
 	import assert from "node:assert/strict";
 	import { readFileSync, writeFileSync } from "node:fs";
 	import { convertDocument, inspectDocument, resolveOptions } from ${JSON.stringify(new URL("../lib/doc-to-md-core.ts", import.meta.url).href)};
@@ -72,8 +72,9 @@ const pdfProbe = `
 	const { details } = await convertDocument(resolveOptions({ path, outputDir: "bundle", primaryTimeoutMs: 5000 }, {}, {}));
 	const { details: info } = await inspectDocument(resolveOptions({ path, info: true, fallbackTimeoutMs: 5000 }, {}, {}));
 	assert.equal(process.env.BUN_BE_BUN, undefined);
-	console.log(JSON.stringify({ tier: details.tier, markdown: readFileSync(details.file, "utf8"), info }));
+	const pdf = { tier: details.tier, markdown: readFileSync(details.file, "utf8"), info };
 `;
+const pdfProbe = `${pdfSetup}console.log(JSON.stringify(pdf));`;
 
 for (const { name, exe } of bunHosts) {
 	for (const brokenNode of [false, true]) {
@@ -88,6 +89,59 @@ for (const { name, exe } of bunHosts) {
 			assert.deepStrictEqual(info.metadata, { title: "Multipage Fixture", author: "pi-quiver tests" });
 		});
 	}
+}
+
+const parityProbe = `${pdfSetup}
+	import { readdirSync } from "node:fs";
+	import { join } from "node:path";
+	import { htmlToMarkdown } from ${JSON.stringify(new URL("../lib/fetch-core.ts", import.meta.url).href)};
+	const page = ${JSON.stringify(fileURLToPath(new URL("fixtures/html/page.html", import.meta.url)))};
+	const fetched = htmlToMarkdown(readFileSync(page, "utf8"), "https://example.org/page.html");
+	assert.match(fetched, /^# Garden notes/);
+	const { details: local } = await convertDocument(resolveOptions({ path: page, outputDir: "html" }, {}, {}));
+	assert.equal(local.engine, "turndown");
+	assert.equal(pdf.tier, "unpdf");
+	assert.equal(pdf.info.backend, "none");
+	const images = readdirSync(local.imagesDir).sort().map(name => [name, readFileSync(join(local.imagesDir, name), "base64")]);
+	assert.equal(images.length, 2);
+	console.log(JSON.stringify({ fetched, local: readFileSync(local.file, "utf8"), images, pdf }));
+`;
+
+for (const { name, exe } of bunHosts) {
+	test(`${name}: fetch, local HTML and PDF text and info match Node with empty PATH`, (t) => {
+		if (!exe) return t.skip(`${name} not installed`);
+		assert.deepStrictEqual(runHost(exe, parityProbe, false), runHost(process.execPath, parityProbe, false));
+	});
+}
+
+for (const [name, exe] of [["pi", findExecutable("pi")], ["pi-bolt", bolt]]) {
+	test(`${name}: RPC startup registers fetch and doc_to_md without loader errors`, (t) => {
+		if (!exe) return t.skip(`${name} not installed`);
+		const root = mkdtempSync(join(tmpdir(), "quiver-rpc-"));
+		try {
+			const probe = join(root, "probe.mjs");
+			writeFileSync(probe, `
+				import assert from "node:assert/strict";
+				export default function (pi) {
+					pi.on("session_start", (_event, ctx) => {
+						const names = pi.getAllTools().map(tool => tool.name);
+						for (const name of ["fetch", "doc_to_md"]) assert.ok(names.includes(name), name);
+						console.log("quiver tools registered");
+						ctx.shutdown();
+					});
+				}
+			`);
+			const r = spawnSync(exe, ["--mode", "rpc", "--no-session", "--no-extensions",
+				"-e", "./extensions/fetch.ts", "-e", "./extensions/doc_to_md.ts", "-e", probe], {
+				encoding: "utf8", timeout: 30_000, cwd: fileURLToPath(new URL("../", import.meta.url)),
+				env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(root, "agent") },
+			});
+			const output = r.stderr + r.stdout;
+			assert.strictEqual(r.status, 0, String(r.error ?? output));
+			assert.doesNotMatch(output, /Failed to load extension|extension_error/i);
+			assert.match(output, /quiver tools registered/);
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
 }
 
 const limitsProbe = `
