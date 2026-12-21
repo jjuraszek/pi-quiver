@@ -90,6 +90,43 @@ for (const { name, exe } of bunHosts) {
 	}
 }
 
+const limitsProbe = `
+	import assert from "node:assert/strict";
+	import { existsSync } from "node:fs";
+	import { convertDocument, inspectDocument, resolveOptions, runTierReal } from ${JSON.stringify(new URL("../lib/doc-to-md-core.ts", import.meta.url).href)};
+	// Windows uses taskkill to stop the process tree.
+	process.env.PATH = ${JSON.stringify(process.platform === "win32" ? join(process.env.SystemRoot!, "System32") : "")};
+	const worker = ${JSON.stringify(fileURLToPath(new URL("fixtures/fake-tier.mjs", import.meta.url)))};
+	const path = ${JSON.stringify(MULTIPAGE_PDF)};
+	for (const [mode, run, timeout] of [["pdf-text", convertDocument, 500], ["info", inspectDocument, 750]]) {
+		const opts = resolveOptions({ path, info: mode === "info", primaryTimeoutMs: 500, fallbackTimeoutMs: 750 }, {}, {});
+		const ready = mode + "-abort-ready";
+		const stall = (actual, options, bundle, signal, ms, backend) => {
+			assert.equal(actual, mode);
+			assert.equal(backend.kind, "none");
+			const script = { sleepMs: 15000, stageFiles: signal ? [{ dir: "root", name: ready }] : [] };
+			return runTierReal(mode, { ...options, root: process.cwd(), script }, bundle, signal, ms, backend, worker);
+		};
+		await assert.rejects(run(opts, undefined, { runTier: stall }), new RegExp("timeout after " + timeout + "ms"));
+		const controller = new AbortController();
+		const poll = setInterval(() => { if (existsSync(ready)) controller.abort(); }, 10);
+		try {
+			const start = Date.now();
+			await assert.rejects(run({ ...opts, primaryTimeoutMs: 10000, fallbackTimeoutMs: 10000 }, controller.signal, { runTier: stall }), /aborted/);
+			assert.ok(controller.signal.aborted && Date.now() - start < 5000);
+		} finally { clearInterval(poll); }
+		await assert.rejects(run({ ...opts, primaryTimeoutMs: 5000, fallbackTimeoutMs: 5000, maxOutputBytes: 1 }), /output exceeded maxOutputBytes/);
+	}
+	console.log(JSON.stringify("ok"));
+`;
+
+for (const { name, exe } of [{ name: "node", exe: process.execPath }, ...bunHosts]) {
+	test(`${name}: unpdf text and info enforce deadlines, mid-flight abort and output caps`, (t) => {
+		if (!exe) return t.skip(`${name} not installed`);
+		assert.strictEqual(runHost(exe, limitsProbe, false), "ok");
+	});
+}
+
 function selectedPagePdf(): string {
 	const content = "BT /F1 12 Tf 20 100 Td (PAGE-1) Tj ET";
 	const objects = [

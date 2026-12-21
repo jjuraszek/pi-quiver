@@ -3,6 +3,10 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
+## Unreleased
+
+- On compiled Bun hosts such as Pi-Bolt, `doc_to_md` extracts PDF text and inspects PDF metadata without Python or a separate `node` on `PATH`. (#56)
+
 ## v6.21.0 - 2026-12-16
 
 - `session-name` shows the short session label in Rex tabs without Pi's prefix or working directory. Set `quiver.sessionAutoName.rexTab` to `false` to keep Pi's title.

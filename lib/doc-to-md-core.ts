@@ -36,6 +36,7 @@ export interface CappedResult {
 	stdout: string;
 	stderr: string;
 	code: number | null;
+	spawnErrorCode?: string;
 	timedOut: boolean;
 	capped: boolean;
 }
@@ -94,7 +95,7 @@ export function exitOnSignalKillingChildren(): void {
 export async function runCapped(
 	cmd: string,
 	args: string[],
-	opts: { timeoutMs: number; capBytes: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; stdin?: string },
+	opts: { timeoutMs: number; capBytes: number; env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal; stdin?: string },
 ): Promise<CappedResult> {
 	return new Promise((resolveP) => {
 		let settled = false;
@@ -107,10 +108,13 @@ export async function runCapped(
 		let stdoutBytes = 0;
 		let stderrBytes = 0;
 
-		const child = spawn(cmd, args, { env: opts.env ?? process.env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(cmd, args, {
+			env: opts.env ?? process.env, ...(opts.cwd !== undefined && { cwd: opts.cwd }),
+			detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"],
+		});
 		LIVE.add(child);
 
-		const finish = (code: number | null) => {
+		const finish = (code: number | null, spawnErrorCode?: string) => {
 			if (settled) return;
 			settled = true;
 			LIVE.delete(child);
@@ -121,6 +125,7 @@ export async function runCapped(
 				stdout: Buffer.concat(stdoutChunks).toString("utf8"),
 				stderr: Buffer.concat(stderrChunks).toString("utf8"),
 				code,
+				...(spawnErrorCode && { spawnErrorCode }),
 				timedOut,
 				capped,
 			});
@@ -164,13 +169,13 @@ export async function runCapped(
 			stderrBytes += slice.length;
 		});
 
-		child.on("error", (err) => {
+		child.on("error", (err: NodeJS.ErrnoException) => {
 			if (stderrBytes < STDERR_CAP) {
 				const msg = Buffer.from(err.message);
 				const remaining = STDERR_CAP - stderrBytes;
 				stderrChunks.push(msg.length > remaining ? msg.subarray(0, remaining) : msg);
 			}
-			finish(null);
+			finish(null, err.code);
 		});
 
 		child.on("close", (code) => finish(code));
@@ -490,6 +495,45 @@ export function resolveUnpdfWorker(candidates: string[], exists: (path: string) 
 	throw new Error("unpdf worker not found");
 }
 
+interface UnpdfRuntime {
+	execPath?: string;
+	versions?: Partial<NodeJS.ProcessVersions>;
+	env?: NodeJS.ProcessEnv;
+	features?: { sea?: boolean };
+	isSea?: boolean;
+}
+
+interface UnpdfSpawnPlan {
+	cmd: string;
+	args: string[];
+	env?: NodeJS.ProcessEnv;
+	cwd?: string;
+	fallbackDiagnostic?: string;
+}
+
+function detectNodeSea(features = process.features as UnpdfRuntime["features"]): boolean {
+	if (features?.sea) return true;
+	try { return Boolean(process.getBuiltinModule?.("node:sea")?.isSea?.()); }
+	catch { return false; }
+}
+
+function isNodeExecutableName(execPath: string): boolean {
+	return /^node(?:js)?(?:[.\-_]?\d.*)?$/.test(basename(execPath).toLowerCase().replace(/\.exe$/, ""));
+}
+
+export function resolveUnpdfSpawn(workerPath: string, mode: "pdf-text" | "info", runtime: UnpdfRuntime = {}): UnpdfSpawnPlan {
+	const { execPath = process.execPath, versions = process.versions, env = process.env } = runtime;
+	const args = [workerPath, mode];
+	if (versions.bun) {
+		// A compiled Bun host needs script mode; project bunfig preloads can corrupt the worker's JSON.
+		return { cmd: execPath, args, env: { ...env, BUN_BE_BUN: "1" }, cwd: dirname(workerPath) };
+	}
+	if (versions.node && !(runtime.isSea ?? detectNodeSea(runtime.features)) && isNodeExecutableName(execPath)) {
+		return { cmd: execPath, args };
+	}
+	return { cmd: "node", args, fallbackDiagnostic: "Compiled non-Bun standalone host requires a compatible node binary on PATH to run the unpdf worker" };
+}
+
 function unpdfWorkerPath(): string {
 	const here = dirname(fileURLToPath(import.meta.url));
 	return resolveUnpdfWorker([
@@ -499,17 +543,23 @@ function unpdfWorkerPath(): string {
 	], existsSync);
 }
 
-export async function runTierReal(mode: Mode, childOptions: Record<string, unknown>, _b: Pick<Bundle, "stagingDir">, signal: AbortSignal | undefined, timeoutMs: number, backend: Backend): Promise<TierResult> {
-	const cfg = { pymupdfVersion: String(childOptions.pymupdfVersion), warmTimeoutMs: 0 };
-	let cmd: string, args: string[];
-	if (mode === "pdf-text" || (mode === "info" && backend.kind === "none")) { cmd = process.execPath; args = [unpdfWorkerPath(), mode]; }
-	else if (backend.kind === "uv") { cmd = "uv"; args = uvChildArgs(cfg, scriptPath(), mode); }
-	else if (backend.kind === "python" || backend.kind === "venv") { cmd = backend.exe; args = pythonChildArgs(scriptPath(), mode); }
-	else return { ok: false, reason: backend.reason };
-	const r = await runCapped(cmd, args, { timeoutMs, capBytes: Number(childOptions.maxOutputBytes), signal, stdin: JSON.stringify(childOptions) });
+export async function runTierReal(mode: Mode, childOptions: Record<string, unknown>, _b: Pick<Bundle, "stagingDir">, signal: AbortSignal | undefined, timeoutMs: number, backend: Backend, workerPath?: string): Promise<TierResult> {
+	let plan: UnpdfSpawnPlan;
+	if (mode === "pdf-text" || (mode === "info" && backend.kind === "none")) {
+		plan = resolveUnpdfSpawn(workerPath ?? unpdfWorkerPath(), mode);
+	} else if (backend.kind === "uv") {
+		const cfg = { pymupdfVersion: String(childOptions.pymupdfVersion), warmTimeoutMs: 0 };
+		plan = { cmd: "uv", args: uvChildArgs(cfg, scriptPath(), mode) };
+	} else if (backend.kind === "python" || backend.kind === "venv") {
+		plan = { cmd: backend.exe, args: pythonChildArgs(scriptPath(), mode) };
+	} else return { ok: false, reason: backend.reason };
+	const r = await runCapped(plan.cmd, plan.args, {
+		timeoutMs, capBytes: Number(childOptions.maxOutputBytes), signal, stdin: JSON.stringify(childOptions), env: plan.env, cwd: plan.cwd,
+	});
 	if (signal?.aborted) return { ok: false, reason: "aborted" };
 	if (r.timedOut) return { ok: false, reason: `timeout after ${timeoutMs}ms` };
 	if (r.capped) return { ok: false, reason: "output exceeded maxOutputBytes" };
+	if (plan.fallbackDiagnostic && r.spawnErrorCode === "ENOENT") return { ok: false, reason: plan.fallbackDiagnostic };
 	const detail = r.stderr.slice(-300).trim();
 	let json: TierJson & { error?: string };
 	try { json = JSON.parse(r.stdout); } catch {

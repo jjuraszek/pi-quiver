@@ -3,14 +3,14 @@
 base: 01f242c6a3d06751451af2d30b2dda739f4bb6e2
 verification: env -u PI_CODING_AGENT_DIR npm run test:all
 checks: commands
-iterations: 1
+iterations: 2
 allowance: 10
-returned: seed | home | dd891f3354d35ebd2a62cbb9eeaa6ff07429b321
+returned: 1 | home | 5cfb317fbedffca1c739bf0ce731d1b633325dfe
 
 | row | status | attempts | evidence |
 |---|---|---|---|
-| 1 | open | 0 | timeout -k 30 150 env -u PI_CODING_AGENT_DIR node --test test/unpdf-worker.test.ts; 6 passed, 4 failed, 0 skipped; pi-bin reentered Pi with empty PATH and broken node; bun loaded the project preload and returned invalid JSON in both cases |
-| 2 | open | 0 | |
+| 1 | done | 1 | timeout -k 30 150 env -u PI_CODING_AGENT_DIR node --test test/unpdf-worker.test.ts test/doc_to_md.test.ts; 141 passed, 0 failed, 1 Windows-only skip; pi-bin and bun each extracted text and metadata with empty PATH and broken node; SEA without PATH node returned the standalone-host diagnostic |
+| 2 | done | 0 | timeout -k 30 150 env -u PI_CODING_AGENT_DIR node --test test/unpdf-worker.test.ts; 13 passed, 0 failed, 0 skipped; node, pi-bin and bun enforced 500ms text and 750ms info deadlines, mid-flight cancellation and a 1-byte cap |
 | 3 | open | 0 | |
 | 4 | open | 0 | |
 | 5 | open | 0 | |
@@ -18,3 +18,5 @@ returned: seed | home | dd891f3354d35ebd2a62cbb9eeaa6ff07429b321
 ## Decisions
 
 row 0 done | seeded 1 rows, closed 0 on baseline | 1
+row 1 done | Bun hosts run the PDF worker in script mode from its own directory, and non-Bun standalone hosts report a missing PATH node. | Use resolveUnpdfSpawn in lib/doc-to-md-core.ts to inspect launch plans or pass a worker path to runTierReal to exercise the bounded launch.
+row 2 done | Verified text and info deadlines, cancellation after worker readiness and real PDF output caps on Node, pi-bin and Bun. | Reuse limitsProbe in test/unpdf-worker.test.ts with runHost to check the worker limits on another executable.
