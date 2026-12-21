@@ -3,7 +3,7 @@
 Format follows sibling pi packages (e.g. [`pi-condense`](https://github.com/jjuraszek/pi-condense/blob/main/CHANGELOG.md)):
 one entry per `vX.Y.Z` tag, newest first, terse bullets, dated.
 
-## Unreleased
+## v6.22.0 - 2026-12-21
 
 - On compiled Bun hosts such as Pi-Bolt, `fetch` turns web pages into Markdown and `doc_to_md` converts local HTML, extracts PDF text and inspects PDF metadata without Python or a separate `node` on `PATH`. (#56)
 

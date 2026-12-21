@@ -1,6 +1,6 @@
 {
   "name": "pi-quiver",
-  "version": "6.21.0",
+  "version": "6.22.0",
   "description": "Pi extensions for context-safe fetch and doc_to_md conversion. Node-hosted Pi and the standalone pi-quiver CLI require Node ^24.15.0 || >=26.0.0. Compiled standalone Bun Pi hosts such as Pi-Bolt can load the extensions at runtime without a separate node on PATH.",
   "author": "Jacek Juraszek",
   "license": "MIT",
