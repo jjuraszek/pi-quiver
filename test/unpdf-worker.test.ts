@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const WORKER = fileURLToPath(new URL("../lib/unpdf-worker.ts", import.meta.url));
@@ -32,6 +32,63 @@ test("unpdf-worker pdf-text: selected page with canonical separator and no-image
 	assert.deepStrictEqual(r.out.notes, ["No images: unpdf backend"]);
 	assert.deepStrictEqual(r.out.failedPages, []);
 });
+
+const exeSuffix = process.platform === "win32" ? ".exe" : "";
+function findExecutable(name: string, extraDirs: string[] = []): string | undefined {
+	const dirs = [...(process.env.PATH ?? "").split(delimiter), ...extraDirs];
+	const file = dirs.map(dir => join(dir, name + exeSuffix)).find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
+	return file && realpathSync(file);
+}
+
+const bolt = findExecutable("pi-bolt", [join(homedir(), ".local", "bin")]);
+const bunHosts = [
+	{ name: "pi-bin", exe: bolt && join(dirname(bolt), "pi-bin" + exeSuffix) },
+	{ name: "bun", exe: findExecutable("bun") },
+];
+
+function runHost(exe: string, program: string, brokenNode: boolean) {
+	const root = mkdtempSync(join(tmpdir(), "quiver-host-"));
+	try {
+		if (brokenNode) writeFileSync(join(root, "node" + exeSuffix), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+		const script = join(root, "probe.mjs");
+		writeFileSync(script, `delete process.env.BUN_BE_BUN;\n${program}`);
+		const r = spawnSync(exe, [script], {
+			cwd: root, encoding: "utf8", timeout: 30_000,
+			env: { HOME: root, USERPROFILE: root, XDG_CACHE_HOME: root, LOCALAPPDATA: root, PATH: brokenNode ? root : "", BUN_BE_BUN: "1" },
+		});
+		assert.strictEqual(r.status, 0, String(r.error ?? r.stderr));
+		return JSON.parse(r.stdout);
+	} finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+const pdfProbe = `
+	import assert from "node:assert/strict";
+	import { readFileSync, writeFileSync } from "node:fs";
+	import { convertDocument, inspectDocument, resolveOptions } from ${JSON.stringify(new URL("../lib/doc-to-md-core.ts", import.meta.url).href)};
+	// Create the project preload after host startup so only workers that inherit cwd see it.
+	writeFileSync("bunfig.toml", 'preload = ["./preload.js"]');
+	writeFileSync("preload.js", 'console.log("project preload")');
+	const path = ${JSON.stringify(MULTIPAGE_PDF)};
+	const { details } = await convertDocument(resolveOptions({ path, outputDir: "bundle", primaryTimeoutMs: 5000 }, {}, {}));
+	const { details: info } = await inspectDocument(resolveOptions({ path, info: true, fallbackTimeoutMs: 5000 }, {}, {}));
+	assert.equal(process.env.BUN_BE_BUN, undefined);
+	console.log(JSON.stringify({ tier: details.tier, markdown: readFileSync(details.file, "utf8"), info }));
+`;
+
+for (const { name, exe } of bunHosts) {
+	for (const brokenNode of [false, true]) {
+		test(`${name}: PDF bundle and info with ${brokenNode ? "broken node" : "empty PATH"}`, (t) => {
+			if (!exe) return t.skip(`${name} not installed`);
+			const { tier, markdown, info } = runHost(exe, pdfProbe, brokenNode);
+			assert.strictEqual(tier, "unpdf");
+			assert.match(markdown, /PAGE-1/);
+			assert.match(markdown, /--- end of page.page_number=6 ---/);
+			assert.strictEqual(info.backend, "none");
+			assert.strictEqual(info.pageCount, 6);
+			assert.deepStrictEqual(info.metadata, { title: "Multipage Fixture", author: "pi-quiver tests" });
+		});
+	}
+}
 
 function selectedPagePdf(): string {
 	const content = "BT /F1 12 Tf 20 100 Td (PAGE-1) Tj ET";
