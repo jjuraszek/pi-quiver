@@ -103,7 +103,7 @@ Full routing rules, size-gate mechanics, and config: [doc/fetch.md](doc/fetch.md
 
 ## Install
 
-Published to npm as the unscoped `pi-quiver` package. Requires Node `^24.15.0 || >=26.0.0` (the floor `jsdom` 31 and `unpdf` 2 declare).
+Published to npm as the unscoped `pi-quiver` package. See [Prerequisites](#prerequisites) for the runtime requirements by host.
 
 Pi 0.99.0 or later is required for typed results from `doc_to_md`, `fetch`, `slack_thread`, `slack_search`, and `slack_download`, and for the script-only cache refresh. With codemode enabled, scripts receive structured objects instead of rendered text. When Slack is enabled, refresh is reachable from codemode scripts only via `await tools.slack_cache_refresh({})`, not as a direct model tool. With `codemode.mode: "only"`, the host's inline catalog (default `codemode.inlineBudget`: 3000 tokens) does not have room for `doc_to_md`, `slack_post`, and `slack_update`; they stay callable, and a script can read their declaration with `await describeTool("doc_to_md")` or find them with `searchTools`. In the default mode `"on"`, nothing is omitted because direct tools are not listed in that catalog. The `pi-quiver` CLI does not require Pi.
 
@@ -133,6 +133,9 @@ pi -e ~/repos/pi-quiver/extensions/fetch.ts
 ```
 
 ## Prerequisites
+
+- **Node-hosted Pi and the standalone `pi-quiver` CLI** require Node `^24.15.0 || >=26.0.0`.
+- **Compiled standalone Bun Pi hosts** such as Pi-Bolt run the extensions without a separate `node` on `PATH`. Install with `pi install npm:pi-quiver` so Pi loads them at runtime.
 
 The npm package's bundled JS deps install automatically on `pi install`. A few **runtime system binaries** are optional; each degrades gracefully when absent:
 

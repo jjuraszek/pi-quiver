@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+import { type ConstructorOptions, JSDOM } from "jsdom";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
@@ -301,10 +302,36 @@ export function categorize(contentType: string, sniff: Buffer, raw: boolean): "b
 	return "text";
 }
 
+interface DomRuntime {
+	versions?: Partial<NodeJS.ProcessVersions>;
+	loadUndici?: () => unknown;
+}
+
+function withBunDomCompat<T>(fn: () => T, runtime: DomRuntime = {}): T {
+	if (!(runtime.versions ?? process.versions).bun) return fn();
+	const undici = runtime.loadUndici ? runtime.loadUndici() : createRequire(import.meta.url)("undici");
+	const interceptors = (undici as { interceptors?: { decompress?: unknown } })?.interceptors;
+	if (!interceptors || typeof interceptors !== "object" || typeof interceptors.decompress === "function") return fn();
+
+	// jsdom sets up decompression even though neither caller loads network resources.
+	const prior = Object.getOwnPropertyDescriptor(interceptors, "decompress");
+	interceptors.decompress = () => (dispatch: unknown) => dispatch;
+	try {
+		return fn();
+	} finally {
+		if (prior) Object.defineProperty(interceptors, "decompress", prior);
+		else delete interceptors.decompress;
+	}
+}
+
+export function createHtmlDom(html: string | Buffer, options?: ConstructorOptions, runtime?: DomRuntime): JSDOM {
+	return withBunDomCompat(() => new JSDOM(html, options), runtime);
+}
+
 export function htmlToMarkdown(html: string, url: string): string | null {
 	let doc: Document;
 	try {
-		doc = new JSDOM(html, { url }).window.document;
+		doc = createHtmlDom(html, { url }).window.document;
 	} catch {
 		return null;
 	}

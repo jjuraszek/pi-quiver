@@ -2,7 +2,8 @@ import { test } from "node:test";
 import * as core from "../lib/doc-to-md-core.ts";
 import assert from "node:assert/strict";
 import { dirname, join, sep } from "node:path";
-import { execFile } from "node:child_process";
+import childProcess, { execFile, type SpawnOptions } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -340,6 +341,7 @@ test("runCapped: spawn error (ENOENT) resolves with code null, does not reject",
 	assert.equal(r.timedOut, false);
 	assert.equal(r.capped, false);
 	assert.match(r.stderr, /ENOENT/);
+	assert.equal(r.spawnErrorCode, "ENOENT");
 });
 
 import { existsSync as existsSyncS, mkdirSync as mkdirS, mkdtempSync as mkdtempS, writeFileSync as writeS } from "node:fs";
@@ -347,6 +349,7 @@ import { tmpdir as tmpdirOs } from "node:os";
 import { dirname as dirnameP, join as joinP } from "node:path";
 
 const UNPDF_WORKERS = ["/package/dist/lib/unpdf-worker.js", "/package/lib/unpdf-worker.js", "/package/lib/unpdf-worker.ts"];
+const STANDALONE_DIAGNOSTIC = "Compiled non-Bun standalone host requires a compatible node binary on PATH to run the unpdf worker";
 
 test("resolveUnpdfWorker: bundled worker wins over TypeScript source", () => {
 	assert.equal(resolveUnpdfWorker(UNPDF_WORKERS, (path) => path === UNPDF_WORKERS[0] || path === UNPDF_WORKERS[2]), UNPDF_WORKERS[0]);
@@ -358,6 +361,52 @@ test("resolveUnpdfWorker: uses TypeScript source when no bundle exists", () => {
 
 test("resolveUnpdfWorker: errors when no worker exists", () => {
 	assert.throws(() => resolveUnpdfWorker(UNPDF_WORKERS, () => false), /unpdf worker not found/);
+});
+
+test("resolveUnpdfSpawn: Bun wins over Node signals and isolates worker env and cwd", () => {
+	const worker = UNPDF_WORKERS[0];
+	const execPath = "/bin/pi-bin";
+	const env = { PATH: "", HOME: "/home/user" };
+	const plan = core.resolveUnpdfSpawn(worker, "pdf-text", { execPath, versions: { node: "24", bun: "1.4" }, env, isSea: true });
+	assert.deepEqual(plan, { cmd: execPath, args: [worker, "pdf-text"], env: { PATH: "", HOME: "/home/user", BUN_BE_BUN: "1" }, cwd: dirname(worker) });
+	assert.deepEqual(env, { PATH: "", HOME: "/home/user" });
+});
+
+test("resolveUnpdfSpawn: only stock Node runs the script directly", () => {
+	const worker = UNPDF_WORKERS[2];
+	const versions = { node: "26" };
+	for (const name of ["node", "Node.EXE", "nodejs", "node-24", "nodejs26.1"]) {
+		const execPath = join("bin", name);
+		assert.deepEqual(core.resolveUnpdfSpawn(worker, "info", { execPath, versions }), { cmd: execPath, args: [worker, "info"] });
+	}
+	for (const runtime of [
+		{ execPath: "/bin/node", versions, isSea: true },
+		{ execPath: "/bin/node", versions: {} },
+		{ execPath: "/bin/node-pi", versions },
+		{ execPath: "/bin/pi", versions },
+	]) {
+		assert.deepEqual(core.resolveUnpdfSpawn(worker, "info", runtime), {
+			cmd: "node", args: [worker, "info"], fallbackDiagnostic: STANDALONE_DIAGNOSTIC,
+		});
+	}
+});
+
+test("resolveUnpdfSpawn: node:sea detects a standalone host without a feature flag", (t) => {
+	t.mock.method(process, "getBuiltinModule", (id: string) => id === "node:sea" ? { isSea: () => true } : undefined);
+	const plan = core.resolveUnpdfSpawn(UNPDF_WORKERS[0], "info", { execPath: "/bin/node", features: {} });
+	assert.equal(plan.fallbackDiagnostic, STANDALONE_DIAGNOSTIC);
+});
+
+test("runTierReal: SEA feature alone selects PATH node and diagnoses ENOENT", async () => {
+	const program = `
+		import { runTierReal } from ${JSON.stringify(new URL("../lib/doc-to-md-core.ts", import.meta.url).href)};
+		process.features.sea = true;
+		process.getBuiltinModule = undefined;
+		const result = await runTierReal("info", { maxOutputBytes: 1000 }, { stagingDir: "" }, undefined, 5000, { kind: "none", reason: "no Python" });
+		console.log(JSON.stringify(result));
+	`;
+	const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { env: { PATH: "" } });
+	assert.deepEqual(JSON.parse(stdout), { ok: false, reason: STANDALONE_DIAGNOSTIC });
 });
 
 test("findPackageRoot: resolves from lib/, dist/bin/, and package root itself", () => {
@@ -666,10 +715,27 @@ test("warmArgs: pins the full package set + python 3.14 + import probe", () => {
 	assert.deepEqual(warmArgs(CFG), ["run", "--with", "pymupdf4llm==1.27.2.3", "--with", "openpyxl==3.1.5", "--with", "xlrd==2.0.2", "--with", "pillow==12.3.0", "--with", "mammoth==1.13.0", "--with", "markdownify==1.2.3", "--with", "python-docx==1.2.0", "--with", "extract-msg==0.56.1", "--python", "3.14", "python", "-c", "import pymupdf4llm, openpyxl, xlrd, PIL, mammoth, markdownify, docx, extract_msg"]);
 });
 
-test("uvChildArgs / pythonChildArgs: mode only on argv, script resolved from package root", () => {
-	assert.deepEqual(uvChildArgs(CFG, "/pkg/scripts/doc_to_md.py", "pdf-primary").slice(-3), ["python", "/pkg/scripts/doc_to_md.py", "pdf-primary"]);
-	assert.deepEqual(pythonChildArgs("/pkg/scripts/doc_to_md.py", "xlsx"), ["/pkg/scripts/doc_to_md.py", "xlsx"]);
-	assert.ok(scriptPath().endsWith(join("scripts", "doc_to_md.py")));
+test("uv and Python keep their argv, env and cwd after planning a Bun worker", async (t) => {
+	const inherited = process.env.BUN_BE_BUN;
+	core.resolveUnpdfSpawn(UNPDF_WORKERS[0], "info", { versions: { bun: "1.4" } });
+	assert.equal(process.env.BUN_BE_BUN, inherited);
+	const script = scriptPath();
+	assert.ok(script.endsWith(join("scripts", "doc_to_md.py")));
+	assert.deepEqual(uvChildArgs(CFG, script, "info").slice(-3), ["python", script, "info"]);
+	assert.deepEqual(pythonChildArgs(script, "info"), [script, "info"]);
+	const calls: string[][] = [];
+	const spawn = t.mock.method(childProcess, "spawn", (cmd: string, args: string[], opts: SpawnOptions) => {
+		assert.ok(opts.env === process.env);
+		assert.equal(opts.cwd, undefined);
+		calls.push([cmd, ...args]);
+		throw new Error("spawn intercepted");
+	});
+	syncBuiltinESMExports();
+	t.after(() => { spawn.mock.restore(); syncBuiltinESMExports(); });
+	for (const backend of [UV, PY_NO_DOCX]) {
+		await assert.rejects(core.runTierReal("info", CFG, { stagingDir: "" }, undefined, 5000, backend), /spawn intercepted/);
+	}
+	assert.deepEqual(calls, [["uv", ...uvChildArgs(CFG, script, "info")], ["python3", ...pythonChildArgs(script, "info")]]);
 });
 
 test("PROBE_PROGRAM gates PDF, XLSX, and DOCX on their imports", () => {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { formatSize as piFormatSize } from "@earendil-works/pi-coding-agent";
-import { fetchUrl, formatSize, executeGhRouting } from "../lib/fetch-core.ts";
+import { createHtmlDom, fetchUrl, formatSize, executeGhRouting } from "../lib/fetch-core.ts";
 
 function serve(handler: Parameters<typeof createServer>[1]) {
 	const server = createServer(handler);
@@ -26,6 +26,52 @@ test("formatSize is byte-identical to pi's", () => {
 	for (const n of [0, 1, 512, 1023, 1024, 1536, 1024 * 1024 - 1, 1024 * 1024, 5_500_000, 50_000_000]) {
 		assert.strictEqual(formatSize(n), piFormatSize(n));
 	}
+});
+
+test("createHtmlDom: Node skips undici and preserves legacy HTML encoding", () => {
+	const bytes = readFileSync(new URL("fixtures/html/cp1250.html", import.meta.url));
+	const dom = createHtmlDom(bytes, undefined, { versions: { node: process.versions.node }, loadUndici: () => assert.fail("loaded undici") });
+	assert.strictEqual(dom.window.document.body.textContent, "Zażółć gęślą jaźń");
+});
+
+for (const prior of ["absent", "non-function", "native"]) {
+	test(`createHtmlDom: Bun restores ${prior} decompress after construction and throw`, () => {
+		const native = () => {};
+		const interceptors: { decompress?: unknown } = {};
+		if (prior === "native") interceptors.decompress = native;
+		if (prior === "non-function") Object.defineProperty(interceptors, "decompress", { value: null, writable: true });
+		const before = Object.getOwnPropertyDescriptor(interceptors, "decompress");
+		const runtime = { versions: { bun: "1.4.3" }, loadUndici: () => ({ interceptors }) };
+		for (const fail of [false, true]) {
+			const beforeParse = () => {
+				const { decompress } = interceptors;
+				if (prior === "native") assert.strictEqual(decompress, native);
+				else {
+					assert.ok(typeof decompress === "function");
+					const dispatch = () => {};
+					assert.strictEqual(decompress({ preserveHeaders: true })(dispatch), dispatch);
+				}
+				if (fail) throw new Error("stop parsing");
+			};
+			const construct = () => createHtmlDom("<p>ok</p>", { beforeParse }, runtime);
+			if (fail) assert.throws(construct, /stop parsing/);
+			else assert.strictEqual(construct().window.document.body.textContent, "ok");
+			assert.deepStrictEqual(Object.getOwnPropertyDescriptor(interceptors, "decompress"), before);
+		}
+	});
+}
+
+test("fetchUrl: an HTML title becomes the Markdown heading", async () => {
+	const html = readFileSync(new URL("fixtures/html/title-only.html", import.meta.url));
+	const srv = await serve((_req, res) => {
+		res.writeHead(200, { "content-type": "text/html" });
+		res.end(html);
+	});
+	try {
+		const r = await fetchUrl({ url: `${srv.url}/` });
+		assert.strictEqual(r.details.category, "markdown");
+		assert.strictEqual(r.body, "# Only a title\n\nBody without a heading.");
+	} finally { srv.close(); }
 });
 
 test("fetchUrl: HEAD returns headers only", async () => {

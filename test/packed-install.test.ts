@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { SLACK_COMMANDS } from "../bin/pi-quiver.ts";
 
@@ -12,7 +16,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // The one test shape that catches ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING:
 // pack the tarball (triggers prepack/esbuild), install it, run the installed bin.
-test("packed tarball installs and the bin runs", { timeout: 400_000 }, () => {
+test("packed tarball installs and the bin runs", { timeout: 400_000 }, async () => {
 	const workDir = mkdtempSync(join(tmpdir(), "quiver-pack-"));
 	try {
 		execFileSync("npm", ["pack", "--pack-destination", workDir], {
@@ -64,16 +68,43 @@ test("packed tarball installs and the bin runs", { timeout: 400_000 }, () => {
 		// CLI and the bundled dist/lib/unpdf-worker.js resolve end-to-end from the installed package.
 		const fixture = join(ROOT, "test", "fixtures", "multipage.pdf");
 		const outDir = join(workDir, "out");
-		const scrub = { ...process.env, PATH: dirname(process.execPath), HOME: workDir, XDG_CACHE_HOME: join(workDir, "xdg"), LOCALAPPDATA: join(workDir, "lad") };
-		const out = String(execFileSync(bin, ["doc-to-md", "--pages", "1", "--output-dir", outDir, fixture], { stdio: "pipe", shell: process.platform === "win32", timeout: 60_000, env: scrub }));
+		const scrub = { ...env, PATH: dirname(process.execPath), XDG_CACHE_HOME: join(workDir, "xdg"), LOCALAPPDATA: join(workDir, "lad") };
+		const runPacked = async (...args: string[]) => (await promisify(execFile)(bin, args, {
+			cwd: workDir, env: scrub, shell: process.platform === "win32", timeout: 60_000,
+		})).stdout;
+		const out = await runPacked("doc-to-md", "--pages", "1", "--output-dir", outDir, fixture);
 		assert.match(out, /^Saved-To: .*multipage\.md$/m);
 		assert.match(out, /Tier: unpdf/);
-		assert.ok(existsSync(join(outDir, "multipage.md")));
+		assert.strictEqual(readFileSync(join(outDir, "multipage.md"), "utf8"), [
+			"Degraded: unpdf text extraction - structure not preserved", "Notes: No images: unpdf backend", "",
+			"Chapter 1 ", "This paragraph belongs to PAGE-1 and has non-trivial content about wiring.", "",
+			"--- end of page.page_number=1 ---", "",
+		].join("\n"));
 		assert.ok(existsSync(join(workDir, "node_modules", "pi-quiver", "scripts", "docx_numbering.py")), "docx_numbering.py ships in the tarball");
-		const json = String(execFileSync(bin, ["doc-to-md", "--json", "--pages", "1", "--output-dir", join(workDir, "out2"), fixture], { stdio: "pipe", shell: process.platform === "win32", timeout: 60_000, env: scrub }));
-		const h = JSON.parse(json);
+		const h = JSON.parse(await runPacked("doc-to-md", "--json", "--pages", "1", "--output-dir", join(workDir, "out2"), fixture));
 		assert.strictEqual(h.tier, "unpdf");
 		assert.ok(h.savedTo.endsWith("multipage.md"));
+		assert.deepStrictEqual(JSON.parse(await runPacked("doc-to-md", "--info", "--json", fixture)), {
+			type: "pdf", backend: "none", pageCount: 6, metadata: { title: "Multipage Fixture", author: "pi-quiver tests" },
+			toc: [], tocTotal: 0, sheets: null, sheetsTotal: 0,
+		});
+
+		const html = join(ROOT, "test", "fixtures", "html", "title-only.html");
+		const markdown = "# Only a title\n\nBody without a heading.\n";
+		const local = JSON.parse(await runPacked("doc-to-md", "--json", "--output-dir", outDir, html));
+		assert.strictEqual(local.engine, "turndown");
+		assert.strictEqual(readFileSync(local.savedTo, "utf8"), `Degraded: Turndown HTML conversion - definition lists and headerless tables not preserved\n\n${markdown}`);
+		const server = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "text/html" });
+			res.end(readFileSync(html));
+		});
+		server.listen(0, "127.0.0.1");
+		try {
+			await once(server, "listening");
+			const { port } = server.address() as AddressInfo;
+			const fetched = await runPacked("fetch", `http://127.0.0.1:${port}/`);
+			assert.strictEqual(fetched.slice(fetched.indexOf("\n\n") + 2), markdown);
+		} finally { server.close(); }
 		if (spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0) {
 			const md = String(execFileSync(bin, ["doc-to-md", "--output-dir", join(workDir, "out3"), join(ROOT, "test", "fixtures", "numbered.docx")], { stdio: "pipe", shell: process.platform === "win32", timeout: 300_000 }));
 			assert.match(md, /Engine: mammoth/);
