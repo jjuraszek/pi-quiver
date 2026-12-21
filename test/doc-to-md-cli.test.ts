@@ -3,7 +3,7 @@ import assert from "node:assert";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cliAgentDir, parseCliArgs, readCliSettings } from "../bin/pi-quiver.ts";
@@ -170,8 +170,23 @@ test("CLI subprocess: --json prints one HandleData object and nothing else; --js
 		assert.strictEqual(h.wordsReason, null);
 		assert.deepStrictEqual(h.wordsErrors, {});
 		assert.ok(!stdout.includes("Saved-To:"));
+		assert.ok(readFileSync(h.savedTo, "utf8").includes("This paragraph belongs to PAGE-1 and has non-trivial content about wiring.\n\n--- end of page.page_number=1 ---"));
 		const info = await execFileAsync(process.execPath, [BIN, "doc-to-md", "--json", "--info", MULTIPAGE], { env: scrubbedEnv(tmp) });
-		assert.deepStrictEqual(Object.keys(JSON.parse(info.stdout)).sort(), ["backend", "metadata", "pageCount", "sheets", "sheetsTotal", "toc", "tocTotal", "type"]);
+		assert.deepStrictEqual(JSON.parse(info.stdout), {
+			type: "pdf", backend: "none", pageCount: 6, metadata: { title: "Multipage Fixture", author: "pi-quiver tests" },
+			toc: [], tocTotal: 0, sheets: null, sheetsTotal: 0,
+		});
+	} finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("CLI subprocess: local HTML without Python uses the title as a heading", async () => {
+	const tmp = mkdtempSync(join(tmpdir(), "quiver-doc-html-"));
+	try {
+		const html = fileURLToPath(new URL("fixtures/html/title-only.html", import.meta.url));
+		const { stdout } = await execFileAsync(process.execPath, [BIN, "doc-to-md", "--json", "--output-dir", tmp, html], { env: scrubbedEnv(tmp) });
+		const h = JSON.parse(stdout);
+		assert.strictEqual(h.engine, "turndown");
+		assert.strictEqual(readFileSync(h.savedTo, "utf8"), "Degraded: Turndown HTML conversion - definition lists and headerless tables not preserved\n\n# Only a title\n\nBody without a heading.\n");
 	} finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 

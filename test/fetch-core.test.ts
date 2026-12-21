@@ -61,6 +61,19 @@ for (const prior of ["absent", "non-function", "native"]) {
 	});
 }
 
+test("fetchUrl: an HTML title becomes the Markdown heading", async () => {
+	const html = readFileSync(new URL("fixtures/html/title-only.html", import.meta.url));
+	const srv = await serve((_req, res) => {
+		res.writeHead(200, { "content-type": "text/html" });
+		res.end(html);
+	});
+	try {
+		const r = await fetchUrl({ url: `${srv.url}/` });
+		assert.strictEqual(r.details.category, "markdown");
+		assert.strictEqual(r.body, "# Only a title\n\nBody without a heading.");
+	} finally { srv.close(); }
+});
+
 test("fetchUrl: HEAD returns headers only", async () => {
 	const srv = await serve((_req, res) => {
 		res.writeHead(200, { "content-type": "text/plain" });
